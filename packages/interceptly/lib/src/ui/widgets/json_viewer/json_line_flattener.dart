@@ -9,6 +9,11 @@ import 'json_line.dart';
 import 'json_search.dart';
 import 'json_viewer_style.dart';
 
+/// A node located inside JSON-like data together with the context needed to
+/// flatten it on its own: its [key] in the parent map and whether it [isLast]
+/// among its siblings.
+typedef JsonNodeLocation = ({dynamic value, String? key, bool isLast});
+
 /// Flattens hierarchical JSON-like data into a sequential list of [JsonLine]s.
 ///
 /// Handles indentation, line numbering in the fully-expanded document,
@@ -47,6 +52,110 @@ class JsonLineFlattener {
       output: lines,
     );
     return lines;
+  }
+
+  /// Flattens only the node at [path] into visual [JsonLine]s.
+  ///
+  /// Produces exactly the lines [flatten] would emit for that node, so a
+  /// toggled node can be replaced in place without walking the rest of the
+  /// document. [matchOffset] and [realLine] must be the values the node had in
+  /// the full flatten ([JsonCollapsibleInfo.matchOffset] and
+  /// [JsonLine.realLineNumber] of its header line).
+  List<JsonLine> flattenNode({
+    required JsonNodeLocation node,
+    required String path,
+    required int indent,
+    required int realLine,
+    required int matchOffset,
+    String? query,
+  }) {
+    final lines = <JsonLine>[];
+    _flatten(
+      value: node.value,
+      key: node.key,
+      isLast: node.isLast,
+      indent: indent,
+      path: path,
+      query: query,
+      matchOffset: matchOffset,
+      realLine: realLine,
+      output: lines,
+    );
+    return lines;
+  }
+
+  /// Finds the single node whose generated path equals [path] inside [data].
+  ///
+  /// Paths are not escaped, so a map key containing `.` or `[` can make two
+  /// nodes share a path. Returns `null` when no node or more than one node
+  /// produces [path], since such a node cannot be addressed on its own.
+  static JsonNodeLocation? locateNode(dynamic data, String path) {
+    if (!path.startsWith(r'$')) return null;
+    final matches = <JsonNodeLocation>[];
+    _collectMatches(
+      node: data,
+      nodePath: r'$',
+      key: null,
+      isLast: true,
+      target: path,
+      matches: matches,
+    );
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  /// Adds every node generating [target] to [matches], stopping once a second
+  /// one proves the path ambiguous.
+  static void _collectMatches({
+    required dynamic node,
+    required String nodePath,
+    required String? key,
+    required bool isLast,
+    required String target,
+    required List<JsonNodeLocation> matches,
+  }) {
+    if (matches.length > 1) return;
+    if (nodePath.length == target.length) {
+      matches.add((value: node, key: key, isLast: isLast));
+      return;
+    }
+    final start = nodePath.length;
+    if (node is List) {
+      if (!target.startsWith('[', start)) return;
+      final end = target.indexOf(']', start);
+      if (end < 0) return;
+      final indexText = target.substring(start + 1, end);
+      final index = int.tryParse(indexText);
+      if (index == null || index < 0 || index >= node.length) return;
+      if (index.toString() != indexText) return;
+      _collectMatches(
+        node: node[index],
+        nodePath: target.substring(0, end + 1),
+        key: null,
+        isLast: index == node.length - 1,
+        target: target,
+        matches: matches,
+      );
+      return;
+    }
+    if (node is Map) {
+      if (!target.startsWith('.', start)) return;
+      final lastIndex = node.length - 1;
+      var index = 0;
+      for (final entry in node.entries) {
+        final childKey = entry.key.toString();
+        if (target.startsWith(childKey, start + 1)) {
+          _collectMatches(
+            node: entry.value,
+            nodePath: target.substring(0, start + 1 + childKey.length),
+            key: childKey,
+            isLast: index == lastIndex,
+            target: target,
+            matches: matches,
+          );
+        }
+        index++;
+      }
+    }
   }
 
   /// Computes both fully-expanded line count and search match counts per path
@@ -322,6 +431,7 @@ class JsonLineFlattener {
         output: output,
         indent: indent,
         keySpans: keySpans,
+        nodeMatchOffset: matchOffset,
         openBracket: '[',
         closeBracket: ']',
         commaSpan: commaSpan,
@@ -360,6 +470,7 @@ class JsonLineFlattener {
         output: output,
         indent: indent,
         keySpans: keySpans,
+        nodeMatchOffset: matchOffset,
         openBracket: '{',
         closeBracket: '}',
         commaSpan: commaSpan,
@@ -529,10 +640,14 @@ class JsonLineFlattener {
   /// Collapsed nodes advance [realLine] by the number of lines the
   /// fully-expanded subtree would occupy so siblings get correct
   /// real line numbers.
+  ///
+  /// [matchOffset] is the offset after the node's key, while
+  /// [nodeMatchOffset] is the offset before it, recorded on the header line.
   ({int matchOffset, int nextRealLine}) _emitCollapsible({
     required List<JsonLine> output,
     required int indent,
     required List<TextSpan> keySpans,
+    required int nodeMatchOffset,
     required String openBracket,
     required String closeBracket,
     required TextSpan? commaSpan,
@@ -571,6 +686,7 @@ class JsonLineFlattener {
           path: path,
           childCount: childCount,
           isExpanded: true,
+          matchOffset: nodeMatchOffset,
         ),
         hasActiveMatch: activeInKey,
       ));
@@ -626,6 +742,7 @@ class JsonLineFlattener {
           path: path,
           childCount: childCount,
           isExpanded: false,
+          matchOffset: nodeMatchOffset,
         ),
         hasActiveMatch: activeInKey,
       ));

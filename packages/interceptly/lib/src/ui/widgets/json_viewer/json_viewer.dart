@@ -185,12 +185,99 @@ class _JsonViewerState extends State<JsonViewer> {
     super.dispose();
   }
 
+  /// Toggles the node at [path] and updates the visible lines in place.
+  ///
+  /// Only the toggled subtree is flattened again, so large documents stay
+  /// interactive and keep their scroll position instead of dropping to a
+  /// loading state while the whole document is rebuilt. Falls back to a full
+  /// rebuild when the subtree cannot be replaced safely.
   void _toggleNode(String path, int childCount) {
     setState(() {
       _expansion.toggle(path, childCount);
-      _memoLines = null;
+      if (!_replaceToggledNode(path)) {
+        _memoLines = null;
+      }
     });
   }
+
+  /// Replaces the lines of the node at [path] with its freshly flattened form.
+  ///
+  /// Returns `false` without touching the lines when a background flatten is
+  /// in flight (its result would overwrite the change), or when [path] does
+  /// not address exactly one node.
+  bool _replaceToggledNode(String path) {
+    final lines = _memoLines;
+    if (lines == null || _isComputingLarge) return false;
+
+    final headerIndex = lines.indexWhere((l) => l.collapsible?.path == path);
+    if (headerIndex < 0) return false;
+    final header = lines[headerIndex];
+    final info = header.collapsible!;
+
+    final lastIndex =
+        info.isExpanded ? _closingLineIndex(lines, headerIndex) : headerIndex;
+    if (lastIndex == null) return false;
+
+    final node = JsonLineFlattener.locateNode(widget.data, path);
+    if (node == null) return false;
+
+    final flattener = JsonLineFlattener(
+      expansion: _expansion,
+      activeGlobalIndex: widget.activeGlobalIndex,
+      matchCounts: _memoMatchCounts,
+      lineCountMemo: _lineCountMemo,
+      baseTextStyle: _baseTextStyle,
+    );
+    lines.replaceRange(
+      headerIndex,
+      lastIndex + 1,
+      flattener.flattenNode(
+        node: node,
+        path: path,
+        indent: header.indentLevel,
+        realLine: header.realLineNumber,
+        matchOffset: info.matchOffset,
+        query: _memoQuery,
+      ),
+    );
+    _updateLineMetrics(lines);
+    return true;
+  }
+
+  /// Index of the closing bracket line of the expanded node at [headerIndex].
+  ///
+  /// Every line of the subtree is indented deeper than its header, so the
+  /// first following line at the header's level is the closing bracket.
+  int? _closingLineIndex(List<JsonLine> lines, int headerIndex) {
+    final indent = lines[headerIndex].indentLevel;
+    for (var i = headerIndex + 1; i < lines.length; i++) {
+      if (lines[i].indentLevel <= indent) return i;
+    }
+    return null;
+  }
+
+  /// Recomputes gutter width and the sampled content width for [lines].
+  void _updateLineMetrics(List<JsonLine> lines) {
+    if (lines.isEmpty) {
+      _memoLineNumberWidth = 0;
+      _memoMaxChars = 0;
+      return;
+    }
+    final digits = lines.last.realLineNumber.toString().length;
+    _memoLineNumberWidth = digits * _lineNumberDigitWidth + _lineNumberPadding;
+    var maxLen = _minContentChars;
+    final sampleCount = math.min(lines.length, _contentWidthSampleLines);
+    for (var i = 0; i < sampleCount; i++) {
+      final len = lines[i].approximateLength;
+      if (len > maxLen) maxLen = len;
+    }
+    _memoMaxChars = maxLen;
+  }
+
+  static const double _lineNumberDigitWidth = 8.0;
+  static const double _lineNumberPadding = 8.0;
+  static const int _minContentChars = 60;
+  static const int _contentWidthSampleLines = 200;
 
   void _ensureLines() {
     final query = widget.searchQuery?.toLowerCase().trim();
@@ -253,24 +340,7 @@ class _JsonViewerState extends State<JsonViewer> {
     _memoActiveGlobalIndex = widget.activeGlobalIndex;
     _memoBrightness = brightness;
     _isComputingLarge = false;
-    if (lines.isEmpty) {
-      _memoLineNumberWidth = 0;
-      _memoMaxChars = 0;
-    } else {
-      final digits = lines.last.realLineNumber.toString().length;
-      _memoLineNumberWidth = digits * 8.0 + 8.0;
-      int maxLen = 60;
-      final sampleCount = math.min(lines.length, 200);
-      for (int i = 0; i < sampleCount; i++) {
-        final line = lines[i];
-        var len = line.indentLevel * 2;
-        for (final s in line.spans) {
-          len += (s.text?.length ?? 0);
-        }
-        if (len > maxLen) maxLen = len;
-      }
-      _memoMaxChars = maxLen;
-    }
+    _updateLineMetrics(lines);
   }
 
   /// Offloads flattening of large documents to a background isolate.
@@ -315,24 +385,7 @@ class _JsonViewerState extends State<JsonViewer> {
         _isComputingLarge = false;
         _inFlightData = null;
         _inFlightQuery = null;
-        if (lines.isEmpty) {
-          _memoLineNumberWidth = 0;
-          _memoMaxChars = 0;
-        } else {
-          final digits = lines.last.realLineNumber.toString().length;
-          _memoLineNumberWidth = digits * 8.0 + 8.0;
-          int maxLen = 60;
-          final sampleCount = math.min(lines.length, 200);
-          for (var i = 0; i < sampleCount; i++) {
-            final line = lines[i];
-            var len = line.indentLevel * 2;
-            for (final s in line.spans) {
-              len += (s.text?.length ?? 0);
-            }
-            if (len > maxLen) maxLen = len;
-          }
-          _memoMaxChars = maxLen;
-        }
+        _updateLineMetrics(lines);
       });
     }).catchError((_) {
       if (!mounted || generation != _computeGeneration) return null;

@@ -49,9 +49,16 @@ class JsonCollapsibleInfo {
   /// Snapshot of the expanded state at build time.
   final bool isExpanded;
 
+  /// Global search match offset at the start of this node, before its key.
+  ///
+  /// Lets a single node be flattened again in isolation with match indices
+  /// that stay aligned with the rest of the document.
+  final int matchOffset;
+
   const JsonCollapsibleInfo({
     required this.path,
     required this.childCount,
     required this.isExpanded,
+    required this.matchOffset,
   });
 }

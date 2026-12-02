@@ -1,6 +1,7 @@
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_expansion_state.dart';
+import 'package:interceptly/src/ui/widgets/json_viewer/json_line.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_line_flattener.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_search.dart';
 
@@ -143,6 +144,173 @@ void main() {
 
       final lines = flattener.flatten(data);
       expect(lines.length, 5);
+    });
+  });
+
+  group('JsonLineFlattener.locateNode', () {
+    final data = {
+      'a': {
+        'list': [
+          {'x': 1},
+          {'y': 2},
+        ],
+      },
+      'a.b': 'dotted',
+      'last': [1],
+    };
+
+    test('returns the root for the root path', () {
+      final node = JsonLineFlattener.locateNode(data, r'$');
+      expect(identical(node?.value, data), isTrue);
+      expect(node?.key, isNull);
+      expect(node?.isLast, isTrue);
+    });
+
+    test('resolves nested map and list segments with sibling position', () {
+      final first = JsonLineFlattener.locateNode(data, r'$.a.list[0]');
+      expect(first?.value, {'x': 1});
+      expect(first?.key, isNull);
+      expect(first?.isLast, isFalse);
+
+      final second = JsonLineFlattener.locateNode(data, r'$.a.list[1]');
+      expect(second?.value, {'y': 2});
+      expect(second?.isLast, isTrue);
+
+      final last = JsonLineFlattener.locateNode(data, r'$.last');
+      expect(last?.key, 'last');
+      expect(last?.isLast, isTrue);
+    });
+
+    test('resolves a key that contains a dot', () {
+      final node = JsonLineFlattener.locateNode(data, r'$.a.b');
+      expect(node?.value, 'dotted');
+      expect(node?.key, 'a.b');
+    });
+
+    test('resolves a literal key containing a zero-padded list index', () {
+      final payload = {
+        'items': ['first', 'second'],
+        'items[01]': {'id': 1},
+      };
+      final node = JsonLineFlattener.locateNode(payload, r'$.items[01]');
+      expect(node?.key, 'items[01]');
+      expect(node?.value, same(payload['items[01]']));
+    });
+
+    test('returns null when two nodes share the same path', () {
+      final ambiguous = {
+        'a': {
+          'b': {'inner': 1},
+        },
+        'a.b': {'outer': 2},
+      };
+      expect(JsonLineFlattener.locateNode(ambiguous, r'$.a.b'), isNull);
+      expect(
+        JsonLineFlattener.locateNode(ambiguous, r'$.a')?.value,
+        ambiguous['a'],
+      );
+    });
+
+    test('returns null for a path no node produces', () {
+      expect(JsonLineFlattener.locateNode(data, r'$.missing'), isNull);
+      expect(JsonLineFlattener.locateNode(data, r'$.a.list[5]'), isNull);
+      expect(JsonLineFlattener.locateNode(data, r'$.last.x'), isNull);
+    });
+  });
+
+  group('JsonLineFlattener.flattenNode', () {
+    final data = {
+      'meta': {'id': 7, 'note': 'alpha beta'},
+      'items': [
+        {'name': 'alpha', 'tags': List.generate(25, (i) => 'tag_$i')},
+        {'name': 'beta', 'tags': <String>[]},
+      ],
+      'tail': 'alpha',
+    };
+
+    String render(JsonLine line) {
+      final text = line.spans.map((s) => s.text ?? '').join();
+      final highlights = line.spans
+          .map((s) => s.style?.backgroundColor == null ? '.' : '#')
+          .join();
+      final fold = line.collapsible;
+      return '${line.indentLevel}|${line.realLineNumber}|$text|$highlights|'
+          '${line.hasActiveMatch}|${fold?.path}|${fold?.isExpanded}|'
+          '${fold?.matchOffset}';
+    }
+
+    int closingIndex(List<JsonLine> lines, int headerIndex) {
+      final indent = lines[headerIndex].indentLevel;
+      return lines.indexWhere((l) => l.indentLevel <= indent, headerIndex + 1);
+    }
+
+    void expectReplacementMatchesFullFlatten({
+      required String path,
+      String? query,
+      int? activeGlobalIndex,
+    }) {
+      final matchCounts =
+          query == null ? null : JsonSearch.matchCountsByPath(data, query);
+      final expansion = JsonExpansionState();
+      JsonLineFlattener build() => JsonLineFlattener(
+            expansion: expansion,
+            activeGlobalIndex: activeGlobalIndex,
+            matchCounts: matchCounts,
+            lineCountMemo: null,
+            baseTextStyle: baseStyle,
+          );
+
+      final lines = build().flatten(data, query: query);
+      final headerIndex = lines.indexWhere((l) => l.collapsible?.path == path);
+      expect(headerIndex, isNonNegative);
+      final header = lines[headerIndex];
+      final info = header.collapsible!;
+      final lastIndex =
+          info.isExpanded ? closingIndex(lines, headerIndex) : headerIndex;
+
+      expansion.toggle(path, info.childCount);
+      lines.replaceRange(
+        headerIndex,
+        lastIndex + 1,
+        build().flattenNode(
+          node: JsonLineFlattener.locateNode(data, path)!,
+          path: path,
+          indent: header.indentLevel,
+          realLine: header.realLineNumber,
+          matchOffset: info.matchOffset,
+          query: query,
+        ),
+      );
+
+      final expected = build().flatten(data, query: query);
+      expect(lines.map(render).toList(), expected.map(render).toList());
+    }
+
+    test('collapsing an expanded node equals a full flatten', () {
+      expectReplacementMatchesFullFlatten(path: r'$.items');
+      expectReplacementMatchesFullFlatten(path: r'$.meta');
+    });
+
+    test('expanding a collapsed node equals a full flatten', () {
+      expectReplacementMatchesFullFlatten(path: r'$.items[0].tags');
+    });
+
+    test('keeps search highlights and match offsets aligned', () {
+      expectReplacementMatchesFullFlatten(
+        path: r'$.items',
+        query: 'alpha',
+        activeGlobalIndex: 2,
+      );
+      expectReplacementMatchesFullFlatten(
+        path: r'$.items[0]',
+        query: 'alpha',
+        activeGlobalIndex: 1,
+      );
+      expectReplacementMatchesFullFlatten(
+        path: r'$.meta',
+        query: 'alpha',
+        activeGlobalIndex: 0,
+      );
     });
   });
 }

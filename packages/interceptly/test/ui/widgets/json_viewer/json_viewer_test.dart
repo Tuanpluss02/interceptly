@@ -575,4 +575,83 @@ void main() {
       expect(find.byType(JsonViewer), findsOneWidget);
     });
   });
+
+  group('JsonViewer large document toggle', () {
+    Future<void> pumpLargeViewer(WidgetTester tester, Object data) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 400,
+              width: 400,
+              child: JsonViewer(data: data),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('expanding a node shows its children without a loading state',
+        (tester) async {
+      final largeData = List.generate(2000, (i) => {'index': i});
+      await pumpLargeViewer(tester, largeData);
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(
+        find.textContaining('"index"', findRichText: true),
+        findsNothing,
+      );
+
+      await tester.tap(find.byType(JsonGutterCell).at(1));
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(
+        find.textContaining('"index"', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('collapsing an expanded node restores the folded line',
+        (tester) async {
+      final largeData = List.generate(2000, (i) => {'index': i});
+      await pumpLargeViewer(tester, largeData);
+
+      await tester.tap(find.byType(JsonGutterCell).at(1));
+      await tester.pump();
+      await tester.tap(find.byType(JsonGutterCell).at(1));
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(
+        find.textContaining('"index"', findRichText: true),
+        findsNothing,
+      );
+    });
+
+    testWidgets('toggling keeps the vertical scroll position', (tester) async {
+      final largeData = List.generate(2000, (i) => {'index': i});
+      await pumpLargeViewer(tester, largeData);
+
+      final scrollable = find
+          .descendant(
+            of: find.byType(JsonViewer),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final position = tester.state<ScrollableState>(scrollable).position;
+      position.jumpTo(900);
+      await tester.pump();
+
+      await tester.tap(find.byType(JsonGutterCell).at(1));
+      await tester.pump();
+
+      expect(position.pixels, 900);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+  });
 }
