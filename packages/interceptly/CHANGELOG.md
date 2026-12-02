@@ -1,3 +1,11 @@
+## 2.3.3
+
+ - **FIX**(interceptly): close failed replays and block unspecified IPv6 destinations. ([b74b9c24](https://github.com/Tuanpluss02/interceptly/commit/b74b9c246cfcd2ccfb4b60bcfcfa15bebdf787ed))
+ - **FIX**(interceptly): preserve scroll position when expanding large JSON payloads. ([540b8181](https://github.com/Tuanpluss02/interceptly/commit/540b81812d6bd7803243a1d972866e688a544996))
+ - **FIX**(interceptly): share Android exports from app cache without the Kotlin Gradle plugin. ([97f575f0](https://github.com/Tuanpluss02/interceptly/commit/97f575f0708ed67a4706ab7e75f8c06a1893982e))
+ - **FIX**(interceptly): allow path_provider 2.1.5 on older Flutter SDKs. ([4b327eef](https://github.com/Tuanpluss02/interceptly/commit/4b327eef1a375028b25f8bf571224e0b26f5f770))
+ - **DOCS**(interceptly): explain release-mode opt-in in the quick start. ([9bc180b3](https://github.com/Tuanpluss02/interceptly/commit/9bc180b3ab3724601cd9a760b8e6b05e7c3da713))
+
 ## 2.3.2
 
  - **FIX**: comprehensive hardening across engine lifecycle, storage, replay security, and surfaces ([#21](https://github.com/Tuanpluss02/interceptly/issues/21)). ([70f59607](https://github.com/Tuanpluss02/interceptly/commit/70f59607a0d75682ff37919ba13210a925f34b49))
