@@ -1,9 +1,21 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/src/share/interceptly_share.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Android export validation only accepts files in the app cache', () {
+    final cache = Directory('/data/user/0/example/cache');
+    bool accepts(String path) =>
+        InterceptlyShare.isWithinTempDirectory(path, tempDirectory: cache);
+    expect(accepts('${cache.path}/report.har'), isTrue);
+    expect(accepts('${cache.path}_other/report.har'), isFalse);
+    expect(accepts('${cache.path}/../files/report.har'), isFalse);
+    expect(accepts('/tmp/report.har'), isFalse);
+  });
 
   test('isWithinTempDirectory validates safe temp paths', () {
     expect(

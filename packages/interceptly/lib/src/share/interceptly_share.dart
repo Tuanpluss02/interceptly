@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 /// Service for sharing files via platform share sheets.
 ///
@@ -24,7 +25,8 @@ class InterceptlyShare {
   /// Both candidate and trusted roots are canonicalized with
   /// `resolveSymbolicLinksSync` and compared with `isWithin`, including a
   /// trailing separator, so `/tmp2` cannot masquerade as `/tmp`.
-  static bool isWithinTempDirectory(String filePath) {
+  static bool isWithinTempDirectory(String filePath,
+      {Directory? tempDirectory}) {
     if (filePath.contains('..')) return false;
 
     /// Resolves [target] to a canonical path, falling back to parent
@@ -55,13 +57,15 @@ class InterceptlyShare {
     }
 
     final canonicalFile = canonicalOf(filePath);
-    final roots = <String>[
-      Directory.systemTemp.path,
-      '/tmp',
-      '/private/tmp',
-      '/var/tmp',
-      '/data/local/tmp',
-    ];
+    final roots = tempDirectory != null
+        ? [tempDirectory.path]
+        : <String>[
+            Directory.systemTemp.path,
+            '/tmp',
+            '/private/tmp',
+            '/var/tmp',
+            '/data/local/tmp',
+          ];
     for (final root in roots) {
       final canonicalRoot = canonicalOf(root);
       if (canonicalFile == canonicalRoot) return true;
@@ -85,7 +89,11 @@ class InterceptlyShare {
     Rect? origin,
     int maxFileSizeBytes = defaultMaxFileSizeBytes,
   }) async {
-    if (!isWithinTempDirectory(filePath)) {
+    // Android exports use Context.getCacheDir(), while Dart's systemTemp
+    // can point to getCodeCacheDir(), outside the FileProvider's cache root.
+    final tempDirectory =
+        Platform.isAndroid ? await getTemporaryDirectory() : null;
+    if (!isWithinTempDirectory(filePath, tempDirectory: tempDirectory)) {
       throw ArgumentError(
         'Shared file path must reside within the temporary directory: $filePath',
       );
