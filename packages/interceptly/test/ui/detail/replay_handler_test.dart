@@ -332,6 +332,50 @@ void main() {
       expect(engine.entries, isEmpty);
       await tester.pump(const Duration(seconds: 3));
     });
+
+    testWidgets('force-closes when the 15-second stream deadline expires',
+        (tester) async {
+      final engine = InterceptlyEngine(
+        settings: const InterceptlySettings(persistToDisk: false),
+      );
+      addTearDown(() => tester.runAsync(engine.dispose));
+      await tester.runAsync(engine.initialize);
+
+      late BuildContext savedContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) {
+              savedContext = ctx;
+              return const Scaffold(body: SizedBox());
+            },
+          ),
+        ),
+      );
+
+      final bodyController = StreamController<List<int>>();
+      addTearDown(bodyController.close);
+      final client = MockHttpClient((request) {
+        request.response = MockHttpClientResponse(
+          bodyStream: bodyController.stream,
+        );
+      });
+      final handler = ReplayHandler(
+        context: savedContext,
+        engine: engine,
+        clientFactory: () => client,
+      );
+
+      final record = _record(url: 'https://8.8.8.8/timeout');
+      await tester.runAsync(() async {
+        await handler.retry(record, confirm: false);
+      });
+      await tester.pump();
+
+      expect(client.forceClosed, isTrue);
+      expect(engine.entries, isEmpty);
+      await tester.pump(const Duration(seconds: 3));
+    });
   });
 
   group('Replay address guard', () {
@@ -340,6 +384,7 @@ void main() {
         '::ffff:127.0.0.1',
         '::ffff:10.0.0.1',
         '::ffff:192.168.1.1',
+        '::',
         'fc00::1',
         'fd00::1',
         'fd12::1',

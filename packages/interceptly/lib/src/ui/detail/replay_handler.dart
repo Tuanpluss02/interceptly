@@ -347,6 +347,7 @@ class ReplayHandler {
         contextHint: context,
       );
     } catch (e) {
+      forceClose = true;
       if (!context.mounted) return;
       ToastNotification.show('Replay failed: $e', contextHint: context);
     } finally {
@@ -465,9 +466,15 @@ class ReplayHandler {
         }
       }
       if (isMapped && raw[10] == 0xff && raw[11] == 0xff) {
-        final mappedIpv4 = '${raw[12]}.${raw[13]}.${raw[14]}.${raw[15]}';
-        return isBlockedHost(mappedIpv4);
+        final mapped = InternetAddress.fromRawAddress(
+          raw.sublist(12),
+          type: InternetAddressType.IPv4,
+        );
+        return isBlockedHost(mapped.address);
       }
+
+      // Unspecified address (::).
+      if (raw.every((byte) => byte == 0)) return true;
 
       // Loopback ::1 (15 zeroes then 1)
       var isLoopback = raw[15] == 1;
