@@ -161,9 +161,11 @@ void main() {
 }
 ```
 
-**The SDK has no release guard.** `Interceptly.init` works in any build mode,
-so the `if (interceptlyEnabled)` wrapper is the only thing keeping the
-inspector out of production builds. Never call `init` without it.
+**Release builds disable capture and skip inspector setup by default.** If the
+user wants inspection in an internal release flavor, include that flavor in
+`interceptlyEnabled` and pass its flag as `allowInRelease` in
+`InterceptlySettings`. Use the same `interceptlyEnabled` condition when
+attaching adapters. Keep the release opt-in disabled in production.
 
 ## 5. Attach adapters
 
@@ -379,8 +381,8 @@ claude mcp add -s project interceptly -- dart pub global run interceptly_mcp
 
 ## 9. Troubleshooting
 
-- Inspector shows up in release builds: `init` ran without the
-  `interceptlyEnabled` guard (the SDK has no release guard of its own).
+- If a QA release shows no inspector or traffic, check that its build flag enables
+  the `init` call and adapter attachment, and that `settings.allowInRelease` is true.
 - Floating button disappears after navigation: `navigatorObservers` is missing.
 - iOS build fails on deployment target: set `platform :ios, '15.0'` in the
   Podfile and the Xcode deployment target.

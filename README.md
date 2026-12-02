@@ -91,10 +91,12 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(MyApp(navigatorKey: navigatorKey));
 
-  if (kDebugMode || kProfileMode) {
+  const inspectQaRelease = bool.fromEnvironment('INSPECT_QA_RELEASE');
+  if (kDebugMode || kProfileMode || inspectQaRelease) {
     Interceptly.init(
       navigatorKey: navigatorKey,
       settings: const InterceptlySettings(
+        allowInRelease: inspectQaRelease,
         maxEntries: 1000,
         maxFramesPerSession: 1000,
       ),
@@ -102,6 +104,8 @@ void main() {
   }
 }
 ```
+
+**Release builds disable capture and skip inspector setup by default.** With the example above, run an internal QA build with `flutter run --release --dart-define=INSPECT_QA_RELEASE=true`. Omit the define for production builds.
 
 ### 3. Attach Network Adapters
 
@@ -185,8 +189,7 @@ See [`packages/interceptly_mcp/README.md`](packages/interceptly_mcp/README.md) f
 | `customTrigger` | `Stream<void>?` | `null` | Stream triggering inspector opening (e.g. shake detector, volume keys, gesture) |
 | `settings` | `InterceptlySettings?` | Default settings | Storage thresholds, body caps, filtering predicates, and timeout durations |
 
-> [!WARNING]
-> `Interceptly.init` has no release guard: calling it in a release build ships the inspector to users. Always wrap the call in `if (kDebugMode || kProfileMode)`.
+> In release mode, `Interceptly.init` returns immediately unless `InterceptlySettings.allowInRelease` is enabled.
 
 ### Overlay & Navigation Triggers
 

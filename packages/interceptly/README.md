@@ -96,10 +96,12 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(MaterialApp(navigatorKey: _navKey, home: const MyApp()));
 
-  if (kDebugMode || kProfileMode) {
+  const inspectQaRelease = bool.fromEnvironment('INSPECT_QA_RELEASE');
+  if (kDebugMode || kProfileMode || inspectQaRelease) {
     Interceptly.init(
       navigatorKey: _navKey,
       settings: const InterceptlySettings(
+        allowInRelease: inspectQaRelease,
         maxEntries: 1000,
         maxFramesPerSession: 1000,
       ),
@@ -108,6 +110,8 @@ void main() {
   }
 }
 ```
+
+**Release builds disable capture and skip inspector setup by default.** With the example above, run an internal QA build with `flutter run --release --dart-define=INSPECT_QA_RELEASE=true`. Omit the define for production builds.
 
 ### 2. Attach Adapters
 
@@ -346,6 +350,7 @@ All capture parameters and limits are configured via `InterceptlySettings`:
 
 | Parameter | Default | Description |
 | :--- | :--- | :--- |
+| `allowInRelease` | `false` | Permit traffic capture and inspector setup in release builds |
 | `bodyOffloadThreshold` | `50 KB` | Body size above which payloads move from RAM to temporary files |
 | `previewTruncationBytes` | `16 KB` | Inline byte budget for pending request rows awaiting a response |
 | `maxBodyBytes` | `5 MB` | Hard cap before payload truncation; `<= 0` means unlimited |
@@ -398,8 +403,7 @@ Interceptly.instance.clearNetworkSimulation();
 | `customTrigger` | `Stream<void>?` | `null` | External event stream to trigger opening the inspector (e.g. shake detector, volume keys, gesture) |
 | `settings` | `InterceptlySettings?` | Default settings | Storage thresholds, body caps, filtering predicates, and timeout durations |
 
-> [!WARNING]
-> `Interceptly.init` has no release guard: calling it in a release build ships the inspector to users. Always wrap the call in `if (kDebugMode || kProfileMode)`.
+> In release mode, `Interceptly.init` returns immediately unless `InterceptlySettings.allowInRelease` is enabled.
 
 ### Overlay & Navigation Triggers
 
