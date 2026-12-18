@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 import '../../capture/stream_capture.dart';
 import '../../model/raw_capture.dart';

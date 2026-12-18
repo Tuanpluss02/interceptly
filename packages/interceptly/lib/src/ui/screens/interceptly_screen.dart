@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/ui/filter/filter_panel.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 import 'package:interceptly/src/ui/settings/settings_bottom_sheet.dart';

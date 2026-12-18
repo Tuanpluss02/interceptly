@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 import '../../model/request_summary.dart';
 import '../detail/realtime_detail_page.dart';

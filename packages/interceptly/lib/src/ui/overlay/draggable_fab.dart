@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 /// A draggable FAB that always snaps to the left or right edge of the screen.
 ///

@@ -15,8 +15,9 @@ TextSpan highlightedFrameText(String text, String query) {
   while (cursor < text.length) {
     final start = lower.indexOf(needle, cursor);
     if (start < 0 || start + needle.length > text.length) break;
-    if (start > cursor)
+    if (start > cursor) {
       spans.add(TextSpan(text: text.substring(cursor, start)));
+    }
     cursor = start + needle.length;
     while (cursor + needle.length <= text.length &&
         lower.startsWith(needle, cursor)) {

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 

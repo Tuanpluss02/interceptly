@@ -11,6 +11,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  flutter-compatibility:
+    name: Core on Flutter 3.35.6
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.6'
+          cache: true
+      - run: flutter pub get --no-example
+      - name: Check core without the example's newer tooling
+        working-directory: packages/interceptly
+        run: |
+          dart analyze lib
+          flutter test --no-pub --exclude-tags=stress,perf
+
   lint-and-format:
     name: Lint & Format
     runs-on: ubuntu-latest
@@ -36,6 +52,29 @@ jobs:
 
       - name: Run static analysis
         run: melos run analyze
+
+      - name: Check package health on latest stable
+        working-directory: packages/interceptly
+        run: |
+          dart pub global activate pana
+          report="$RUNNER_TEMP/pana.json"
+          dart pub global run pana --json --no-warning > "$report"
+          jq -r '.scores, (.report.sections[] | select(.grantedPoints < .maxPoints) | .summary)' "$report"
+          # Only the SDK Material export needed by Flutter 3.35 may cost points.
+          jq -e '
+            .scores.maxPoints >= 160 and (
+              .scores.grantedPoints == .scores.maxPoints or (
+                .scores == {grantedPoints: 150, maxPoints: 160} and
+                ([.report.sections[] | select(.grantedPoints < .maxPoints)] |
+                  length == 1 and .[0].id == "analysis" and
+                  (.[0].summary |
+                    contains("lib/src/ui/material_compat.dart:") and
+                    contains("package:flutter/material.dart") and
+                    contains("is deprecated") and
+                    ([scan("<details>")] | length == 1)))
+              )
+            )
+          ' "$report"
 
   test:
     name: Test Suites & Coverage
@@ -76,10 +115,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Read project Flutter version
+        id: sdk
+        run: echo "version=$(jq -r .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          flutter-version: ${{ steps.sdk.outputs.version }}
           cache: true
 
       - name: Install Melos & Pana

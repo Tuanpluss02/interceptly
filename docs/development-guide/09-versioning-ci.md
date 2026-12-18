@@ -102,6 +102,12 @@ Stage 2: Package Publishing via OIDC (publish.yml - on: push: tags: '*-v*')
 
 ### Job Details
 
+#### `ci.yml` — `flutter-compatibility` (ubuntu-latest)
+
+Resolve the workspace without the example on Flutter 3.35.6, analyze the
+core library, and run its non-stress, non-performance tests. Keep SDK Material
+imports behind `lib/src/ui/material_compat.dart` while supporting Flutter 3.35.
+
 #### `ci.yml` — `lint-and-format` (ubuntu-latest)
 ```yaml
 - checkout
@@ -110,7 +116,12 @@ Stage 2: Package Publishing via OIDC (publish.yml - on: push: tags: '*-v*')
 - melos bootstrap
 - melos run format:check
 - melos run analyze
+- check Pana on latest stable
 ```
+
+Stable may score 150/160 only for the SDK Material deprecation in
+`material_compat.dart`. Other deductions fail CI. The pinned SDK still
+requires the full score.
 
 #### `ci.yml` — `test` (ubuntu-latest, needs lint-and-format)
 ```yaml
@@ -125,7 +136,7 @@ Stage 2: Package Publishing via OIDC (publish.yml - on: push: tags: '*-v*')
 #### `ci.yml` — `pana-and-example` (ubuntu-latest, needs lint-and-format)
 ```yaml
 - checkout
-- setup Flutter
+- setup Flutter from .fvmrc
 - install Melos, pana, dartdoc
 - melos bootstrap
 - melos run pana          # 160/160 interceptly
