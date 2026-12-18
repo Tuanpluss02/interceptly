@@ -103,7 +103,7 @@ Future<void> _run(List<String> args) async {
 
   final channel = stdioChannel(input: stdin, output: stdout);
 
-  InterceptlyMcpServer(
+  final server = InterceptlyMcpServer(
     channel,
     vmServiceClient: vmServiceClient,
     allowMutation: allowMutation,
@@ -113,17 +113,24 @@ Future<void> _run(List<String> args) async {
     'Interceptly MCP server initialized (allowMutation: $allowMutation)',
   );
 
-  ProcessSignal.sigint.watch().listen((_) async {
-    logStderr('Received SIGINT, shutting down...');
-    await vmServiceClient.disconnect();
-    exit(0);
-  });
+  final stop = Completer<void>();
+  void requestStop(ProcessSignal _) {
+    if (!stop.isCompleted) stop.complete();
+  }
 
-  if (!Platform.isWindows) {
-    ProcessSignal.sigterm.watch().listen((_) async {
-      logStderr('Received SIGTERM, shutting down...');
-      await vmServiceClient.disconnect();
-      exit(0);
-    });
+  final signals = [
+    ProcessSignal.sigint.watch().listen(requestStop),
+    if (!Platform.isWindows) ProcessSignal.sigterm.watch().listen(requestStop),
+  ];
+  try {
+    await Future.any([server.done, stop.future]);
+    await Future.wait([
+      for (final signal in signals) signal.cancel(),
+      if (server.isActive) server.shutdown(),
+      vmServiceClient.disconnect(),
+    ]).timeout(const Duration(seconds: 2));
+  } on TimeoutException {
+  } finally {
+    exit(exitCode);
   }
 }

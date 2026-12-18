@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -68,10 +70,29 @@ void main() {
     await Interceptly.resetForTesting();
   });
 
+  test('saturation closes pending request without inventing a network timeout',
+      () async {
+    final engine = InterceptlyEngine(
+        settings: const EngineSettings(
+            maxQueuedEvents: 1, pendingTimeout: Duration(milliseconds: 50)));
+    addTearDown(engine.dispose);
+    await engine.initialize();
+    engine.recordPending(
+        id: 'drop',
+        method: 'GET',
+        url: 'https://example.com',
+        timestamp: DateTime.now());
+    engine.record(_completion('first'));
+    engine.record(_completion('drop'));
+    expect(engine.droppedCount, 1);
+    expect(engine.byId('drop')?.errorType, 'CaptureDropped');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(engine.byId('drop')?.errorType, 'CaptureDropped');
+  });
   group('drop-path fencing', () {
     test('dropped pre-init capture cancels its pending timer', () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxQueuedEvents: 2,
           pendingTimeout: Duration(milliseconds: 250),
         ),
@@ -99,15 +120,15 @@ void main() {
       final entry = engine.byId('fenced-pending');
       expect(entry, isNotNull);
       expect(entry!.statusCode, 0);
-      expect(entry.hasError, isFalse);
-      expect(entry.errorType, isNull);
+      expect(entry.hasError, isTrue);
+      expect(entry.errorType, 'CaptureDropped');
     });
 
     test('in-flight saturation drop cancels the pending timer', () async {
       final cancelled = <String>[];
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(maxQueuedEvents: 1),
+        settings: const EngineSettings(maxQueuedEvents: 1),
         sessionId: 'saturation_fencing',
         onEntryReady: readyEntries.add,
         onEntryReceived: cancelled.add,
@@ -130,7 +151,7 @@ void main() {
   group('late-response gates', () {
     test('late response after disable does not land', () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           pendingTimeout: Duration(seconds: 45),
         ),
       );
@@ -160,7 +181,7 @@ void main() {
 
     test('authentic late terminal replaces the synthetic timeout', () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           pendingTimeout: Duration(milliseconds: 200),
         ),
       );

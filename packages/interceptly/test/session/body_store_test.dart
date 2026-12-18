@@ -19,7 +19,75 @@ void main() {
     } catch (_) {}
   });
 
+  for (final damage in ['delete', 'truncate', 'purge']) {
+    test('restart cannot reuse a published address after $damage', () async {
+      BodyStore create() => BodyStore(maxFileBytes: 12, segmentBytes: 4);
+      final first = create();
+      final path = '${tempDir.path}/base';
+      await first.initForWrite(tempDir.path, fileName: 'base');
+      Future<int> append(BodyStore s, int n) async =>
+          (await s.append(Uint8List.fromList([n, n, n, n]))).$1;
+      final a = await append(first, 1);
+      await append(first, 2);
+      final c = await append(first, 3);
+      await first.close();
+      final last = File('$path.2.tmp');
+      if (damage == 'truncate') {
+        await last.writeAsBytes([]);
+      } else {
+        await last.delete();
+      }
+      if (damage == 'purge') {
+        await File('$path.1.tmp').delete();
+        await File(path).writeAsBytes([]);
+      }
+      final next = create();
+      addTearDown(next.dispose);
+      await next.initForWrite(tempDir.path,
+          fileName: 'base', preserveExisting: true);
+      final d = await append(next, 4);
+      await next.close();
+      expect(d, isNot(anyOf(a, c)));
+      expect(await BodyStore.readBytes(path, d, 4), [4, 4, 4, 4]);
+      if (damage == 'truncate') {
+        expect(await BodyStore.readBytes(path, c, 4), isEmpty);
+      } else {
+        await expectLater(BodyStore.readBytes(path, c, 4),
+            throwsA(isA<FileSystemException>()));
+      }
+    });
+  }
+
   group('BodyStore core lifecycle', () {
+    test('segment eviction preserves recent offsets across writer restart',
+        () async {
+      final path = '${tempDir.path}/session.tmp';
+      BodyStore create() => BodyStore(maxFileBytes: 12, segmentBytes: 4);
+      final first = create();
+      await first.initForWrite(tempDir.path, fileName: 'session.tmp');
+      Future<int> append(BodyStore store, int n) async =>
+          (await store.append(Uint8List.fromList([n, n, n, n]))).$1;
+      final a = await append(first, 1);
+      final b = await append(first, 2);
+      final c = await append(first, 3);
+      await first.close();
+      final next = create();
+      addTearDown(next.dispose);
+      await next.initForWrite(tempDir.path,
+          fileName: 'session.tmp', preserveExisting: true);
+      final d = await append(next, 4);
+      expect(await BodyStore.readBytes(path, a, 4), isEmpty);
+      expect(await BodyStore.readBytes(path, b, 4), [2, 2, 2, 2]);
+      await append(next, 5);
+      await expectLater(
+          BodyStore.readBytes(path, b, 4), throwsA(isA<FileSystemException>()));
+      expect(await BodyStore.readBytes(path, c, 4), [3, 3, 3, 3]);
+      expect(await BodyStore.readBytes(path, d, 4), [4, 4, 4, 4]);
+      expect(
+          await next.resetFile(tempDir.path, fileName: 'session.tmp'), isTrue);
+      expect(await tempDir.list().length, 1);
+    });
+
     test('initForWrite, append, and readBytes roundtrip', () async {
       final store = BodyStore();
       addTearDown(store.dispose);

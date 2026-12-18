@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 
 import '../../model/realtime_frame.dart';

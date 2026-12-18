@@ -58,3 +58,5 @@ GoogleService-Info.plist
 # -------- Test artifacts --------
 test_driver/screenshots/
 integration_test/screenshots/
+
+graphify-out/

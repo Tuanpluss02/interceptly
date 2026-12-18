@@ -746,14 +746,8 @@ void main() {
           await handler.retry(record, confirm: false);
         });
 
-        expect(capturedRequest, isNotNull);
-        expect(capturedRequest!.bodyBytes, isEmpty,
-            reason: 'Failed for placeholder: $placeholder');
-        expect(
-          (capturedRequest!.headers as MockHttpHeaders)
-              .containsKey('content-type'),
-          isFalse,
-        );
+        expect(capturedRequest, isNull,
+            reason: 'Do not send an empty PUT for $placeholder');
       }
     });
 

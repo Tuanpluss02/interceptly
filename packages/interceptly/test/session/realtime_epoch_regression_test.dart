@@ -67,9 +67,7 @@ void main() {
       );
 
       final loaded = await store.loadPayload(oldFrame);
-      expect(loaded, isA<String>());
-      expect(loaded as String, contains('expired'));
-      expect(loaded, isNot(contains('BB')));
+      expect(loaded, PayloadFailure.expired);
     });
 
     test('resetFile increments rotation generation', () async {
@@ -130,7 +128,7 @@ void main() {
       if (loaded is Uint8List) {
         expect(loaded, isNot(equals(bytesB)));
       } else {
-        expect(loaded.toString(), contains('expired'));
+        expect(loaded, PayloadFailure.expired);
       }
       expect(dir.existsSync(), isTrue);
     });

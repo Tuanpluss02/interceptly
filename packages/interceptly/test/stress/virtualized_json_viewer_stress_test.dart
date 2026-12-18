@@ -5,6 +5,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -295,7 +297,7 @@ void main() {
         '3 MB payload (>2MB UI limit) is stored 100% intact to disk; UI preview is cleanly sliced to 2MB',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           bodyOffloadThreshold: 10 * 1024,
           maxBodyBytes: 50 * 1024 * 1024,
           maxUiPreviewBytes: 2 * 1024 * 1024,
@@ -364,7 +366,7 @@ void main() {
         'storage ceiling: when maxBodyBytes = 4MB, a 6MB payload is truncated at 4MB reported as preview-truncated',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           bodyOffloadThreshold: 10 * 1024,
           maxBodyBytes: 4 * 1024 * 1024,
           maxUiPreviewBytes: 2 * 1024 * 1024,
@@ -416,7 +418,7 @@ void main() {
         'unlimited storage: when maxBodyBytes <= 0, bodies are preserved without ceiling cap',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           bodyOffloadThreshold: 10 * 1024,
           maxBodyBytes: 0,
           maxUiPreviewBytes: 2 * 1024 * 1024,
@@ -482,7 +484,7 @@ void main() {
         },
       );
       replaySession = InterceptlyEngine(
-        settings: const InterceptlySettings(persistToDisk: false),
+        settings: const EngineSettings(persistToDisk: false),
       );
       await replaySession.initialize();
     });

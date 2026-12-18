@@ -1,3 +1,7 @@
+## 1.4.1
+
+- Reject sends through a cached sender after the WebSocket session closes.
+
 ## 1.4.0
 
  - **REFACTOR**: InspectorSession to Interceptly and clean up tests ([#17](https://github.com/Tuanpluss02/interceptly/issues/17)). ([3a9020ce](https://github.com/Tuanpluss02/interceptly/commit/3a9020ce7b4de4cd80430ed1836aaa042df4f778))

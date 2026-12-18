@@ -155,6 +155,9 @@ class FrameNormalizer {
       }
       if (maxBodyBytes > 0 && originalSize > maxBodyBytes) {
         payload = truncateUtf8(text, maxBodyBytes);
+        if (shouldOffload) {
+          preEncodedBytes = utf8.encode(payload as String);
+        }
       } else {
         payload = text;
       }

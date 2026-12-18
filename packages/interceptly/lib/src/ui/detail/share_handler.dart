@@ -2,10 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../engine/body_decode_service.dart';
 import '../../export/curl_generator.dart';
 import '../../export/har_exporter.dart';
 import '../../export/postman_exporter.dart';
@@ -121,10 +122,35 @@ class ShareHandler {
     );
   }
 
-  void shareCurlCommand(RequestRecord record) {
+  bool _canExport(RequestRecord record, {bool response = false}) {
+    final missing = record.requestSizeBytes > 0 &&
+        record.requestBodyBytes == null &&
+        (record.requestBodyPreview == null ||
+            BodyDecodeService.isPlaceholder(record.requestBodyPreview!) ||
+            record.requestTruncation.isPreviewOnly);
+    final missingResponse = response &&
+        record.responseSizeBytes > 0 &&
+        record.responseBodyBytes == null &&
+        (record.responseBodyPreview ==
+                BodyDecodeService.unavailablePlaceholder ||
+            record.responseTruncation.isPreviewOnly);
+    if (missing ||
+        missingResponse ||
+        record.requestTruncation.hasDataLoss ||
+        (response && record.responseTruncation.hasDataLoss)) {
+      ToastNotification.show('Cannot export an incomplete payload',
+          contextHint: context);
+      return false;
+    }
+    return true;
+  }
+
+  void shareCurlCommand(RequestRecord record) async {
+    if (!_canExport(record)) return;
     try {
       final curl = CurlGenerator.fromRecord(record);
-      Clipboard.setData(ClipboardData(text: curl));
+      await Clipboard.setData(ClipboardData(text: curl));
+      if (!context.mounted) return;
       ToastNotification.show('cURL command copied', contextHint: context);
     } catch (e) {
       ToastNotification.show('Error: $e', contextHint: context);
@@ -140,6 +166,7 @@ class ShareHandler {
   }
 
   Future<void> _exportPostmanRecords(List<RequestRecord> records) async {
+    if (records.isEmpty || !records.every(_canExport)) return;
     File? file;
     var shareInitiated = false;
     try {
@@ -182,6 +209,7 @@ class ShareHandler {
   }
 
   Future<void> exportHarFile(RequestRecord record) async {
+    if (!_canExport(record, response: true)) return;
     File? file;
     var shareInitiated = false;
     try {

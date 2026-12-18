@@ -26,6 +26,12 @@ class MemoryIndex {
 
   int _head = 0;
   int _count = 0;
+  int _inlineBytes = 0;
+  int get inlineBytes => _inlineBytes;
+
+  static int _bytes(IndexEntry entry) =>
+      (entry.inlineRequestBody?.length ?? 0) +
+      (entry.inlineResponseBody?.length ?? 0);
 
   /// Number of entries currently stored in the buffer.
   int get length => _count;
@@ -55,14 +61,17 @@ class MemoryIndex {
       updateMaxEntries(1);
     }
 
+    _inlineBytes += _bytes(entry);
     final existingSlot = _idIndex[entry.id];
     if (existingSlot != null) {
+      _inlineBytes -= _bytes(_buffer[existingSlot]!);
       _buffer[existingSlot] = entry;
       return;
     }
 
     if (_count >= maxEntries) {
       final oldest = _buffer[_head]!;
+      _inlineBytes -= _bytes(oldest);
       _idIndex.remove(oldest.id);
       _buffer[_head] = entry;
       _idIndex[entry.id] = _head;
@@ -96,6 +105,7 @@ class MemoryIndex {
     _buffer.fillRange(0, _buffer.length, null);
     _head = 0;
     _count = 0;
+    _inlineBytes = 0;
     _idIndex.clear();
   }
 
@@ -110,6 +120,7 @@ class MemoryIndex {
     _buffer = List<IndexEntry?>.filled(value, null);
     _head = 0;
     _count = 0;
+    _inlineBytes = 0;
     _idIndex.clear();
     for (var i = retained.length - 1; i >= 0; i--) {
       add(retained[i]);

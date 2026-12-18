@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -13,6 +15,77 @@ import '../../../helpers/mock_http_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('failed worker settles and new data recovers', (tester) async {
+    final port = ReceivePort();
+    addTearDown(port.close);
+    final data = <Object>[port, ...List.filled(5100, 1)];
+    Widget viewer(Object value) =>
+        MaterialApp(home: Scaffold(body: JsonViewer(data: value)));
+    await tester.pumpWidget(viewer(data));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not display JSON. Retry'), findsOneWidget);
+    await tester.pumpWidget(viewer({'status': 'recovered'}));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('recovered', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('same-line navigation centers the actual scaled highlight',
+      (tester) async {
+    final data = ['${'W' * 45}hit${'i' * 65}hit${'W' * 55}hit${'z' * 35}'];
+    for (final index in [0, 1, 2, 1]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: SizedBox(
+                width: 270,
+                height: 220,
+                child: JsonViewer(
+                    data: data, searchQuery: 'hit', activeGlobalIndex: index)),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(find.byType(SingleChildScrollView));
+      final row = find
+          .byWidgetPredicate((w) => w is JsonLineView && w.line.hasActiveMatch);
+      final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: row, matching: find.byType(RichText)));
+      final start =
+          'hit'.allMatches(paragraph.text.toPlainText()).elementAt(index).start;
+      final box = paragraph
+          .getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: start + 3))
+          .first;
+      final center = paragraph.localToGlobal(box.toRect().center);
+      expect(center.dx, closeTo(viewport.center.dx, 2));
+    }
+  });
+
+  testWidgets('horizontal scroll reaches long rows after the first 200',
+      (tester) async {
+    final data = List<Object>.filled(400, 1)..[350] = '${'z' * 900}needle';
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SizedBox(
+                width: 300,
+                height: 400,
+                child: JsonViewer(
+                    data: data,
+                    searchQuery: 'needle',
+                    activeGlobalIndex: 0)))));
+    await tester.pumpAndSettle();
+    final horizontal = tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .firstWhere((s) =>
+            axisDirectionToAxis(s.position.axisDirection) == Axis.horizontal);
+    expect(horizontal.position.maxScrollExtent, greaterThan(6000));
+    expect(horizontal.position.pixels, greaterThan(1000));
+  });
 
   group('JsonViewer vertical scroll synchronization', () {
     testWidgets(
@@ -470,14 +543,8 @@ void main() {
           await handler.retry(record);
         });
 
-        expect(capturedRequest, isNotNull);
-        expect(capturedRequest!.bodyBytes, isEmpty);
-        expect(capturedRequest!.body, isEmpty);
-        expect(
-          (capturedRequest!.headers as MockHttpHeaders)
-              .containsKey('content-type'),
-          isFalse,
-        );
+        expect(capturedRequest, isNull,
+            reason: 'Do not replay a binary POST as an empty request.');
       },
     );
 

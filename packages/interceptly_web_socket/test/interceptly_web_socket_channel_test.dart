@@ -773,6 +773,17 @@ void main() {
       );
     });
 
+    test('cached sender cannot touch the sink after scope closure', () async {
+      final channel =
+          InterceptlyWebSocketChannel(fakeChannel, sessionId: 'closed-sender');
+      final sender = channel.scope.sender!;
+      channel.scope.close();
+      await expectLater(
+          sender.send(const RealtimeMessageDraft(payload: 'late')),
+          throwsStateError);
+      expect(fakeChannel.sentData, isEmpty);
+    });
+
     test(
         'sender.send immediately and synchronously invokes sink.add without microtask delay',
         () async {
@@ -810,7 +821,8 @@ class _SpyRealtimeTrafficCollector implements RealtimeTrafficCollector {
   int get maxBodyBytes => engine.settings.maxBodyBytes;
 
   @override
-  int get offloadThreshold => engine.settings.realtimeBodyOffloadThreshold;
+  int get offloadThreshold =>
+      DefaultRealtimeTrafficCollector(engine: engine).offloadThreshold;
 
   @override
   bool shouldCapture(Uri? uri) => true;

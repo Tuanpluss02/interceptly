@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 import 'package:interceptly/src/ui/widgets/error_summary.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_viewer.dart';
 
+import '../../engine/body_decode_service.dart';
 import '../../model/body_truncation.dart';
 import '../../model/request_record.dart';
 import 'detail_search.dart';
@@ -278,7 +279,7 @@ class DetailTabsBuilder {
 
     Widget valueWidget;
     if (query.isNotEmpty) {
-      final sectionFirstIdx = matches.indexWhere((m) => m.section == section);
+      final sectionFirstIdx = sectionOffset(matches, section);
       if (sectionFirstIdx >= 0) {
         final spans = JsonViewer.buildHighlightedSpans(
           value,
@@ -533,7 +534,21 @@ class DetailTabsBuilder {
   }
 
   Widget _buildJsonBox(dynamic data, DetailSection section) {
-    int matchOffset = matches.indexWhere((m) => m.section == section);
+    final request = section == DetailSection.requestBody;
+    final body = request || section == DetailSection.responseBody;
+    final truncation =
+        request ? record.requestTruncation : record.responseTruncation;
+    final preview =
+        request ? record.requestBodyPreview : record.responseBodyPreview;
+    final useOriginal = body &&
+        (truncation.isTruncated ||
+            preview == BodyDecodeService.unavailablePlaceholder);
+    final active = activeGlobalIndex;
+    final selected = active != null &&
+        active >= 0 &&
+        active < matches.length &&
+        matches[active].section == section;
+    int matchOffset = sectionOffset(matches, section);
     if (matchOffset < 0) matchOffset = 0;
 
     return Container(
@@ -547,9 +562,24 @@ class DetailTabsBuilder {
       ),
       child: JsonViewer(
         data: data,
+        copySource: !useOriginal
+            ? null
+            : () async {
+                if (truncation.hasDataLoss) return null;
+                final text = await BodyDecodeService.decodeAsync(
+                    request
+                        ? record.requestBodyBytes
+                        : record.responseBodyBytes,
+                    request
+                        ? record.requestContentType
+                        : record.responseContentType);
+                return text == null || BodyDecodeService.isPlaceholder(text)
+                    ? null
+                    : text;
+              },
         searchQuery: query.isEmpty ? null : query,
         matchOffset: matchOffset,
-        activeGlobalIndex: activeGlobalIndex,
+        activeGlobalIndex: selected ? active : null,
         scrollTrigger: scrollTrigger,
       ),
     );

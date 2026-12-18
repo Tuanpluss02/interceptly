@@ -19,6 +19,61 @@ class MasterSearchController extends ChangeNotifier {
   final Map<String, Set<SearchMatchScope>> _matchScopes = {};
   final Map<String, IndexEntry> _pendingAsyncEntries = {};
   Set<String>? _activeSnapshotIds;
+  // Coalesce one notification burst into a batched scan using a shared file handle.
+  final Map<IndexEntry, Completer<bool>> _diskBatch = {};
+  Future<void> _diskQueue = Future<void>.value();
+
+  Future<bool> _matchDisk(
+      IndexEntry entry, String path, String query, int Function()? rotation) {
+    final pending = _diskBatch[entry];
+    if (pending != null) return pending.future;
+    final result = Completer<bool>();
+    if (_diskBatch.isEmpty) {
+      final gen = _generation;
+      scheduleMicrotask(() {
+        if (_generation != gen || _isDisposed) return;
+        final batch = Map.of(_diskBatch);
+        _diskBatch.clear();
+        _diskQueue = _diskQueue.then((_) async {
+          final ids = <String>{};
+          try {
+            final candidates = batch.keys
+                .where((e) => identical(_pendingAsyncEntries[e.id], e))
+                .toList();
+            if (gen != _generation || _isDisposed || candidates.isEmpty) return;
+            final matches = await SearchService.search(
+                entries: candidates,
+                query: query,
+                filePath: path,
+                fileRotationCountProvider: rotation,
+                isCancelled: () => gen != _generation || _isDisposed);
+            ids.addAll(matches.map((m) => m.summary.id));
+          } catch (error, stack) {
+            for (final item in batch.values) {
+              item.completeError(error, stack);
+            }
+          } finally {
+            for (final item in batch.entries) {
+              if (!item.value.isCompleted) {
+                item.value.complete(ids.contains(item.key.id));
+              }
+            }
+          }
+        });
+      });
+    }
+    _diskBatch[entry] = result;
+    return result.future;
+  }
+
+  void _resetPending() {
+    _pendingAsyncEntries.clear();
+    for (final result in _diskBatch.values) {
+      result.complete(false);
+    }
+    _diskBatch.clear();
+  }
+
   bool _isScanningBodies = false;
   bool _isScanningFiles = false;
   int _generation = 0;
@@ -74,7 +129,7 @@ class MasterSearchController extends ChangeNotifier {
     _results = null;
     _matchedIds.clear();
     _matchScopes.clear();
-    _pendingAsyncEntries.clear();
+    _resetPending();
     _activeSnapshotIds = null;
     _isScanningBodies = false;
     _isScanningFiles = false;
@@ -92,7 +147,7 @@ class MasterSearchController extends ChangeNotifier {
     _results = null;
     _matchedIds.clear();
     _matchScopes.clear();
-    _pendingAsyncEntries.clear();
+    _resetPending();
     _activeSnapshotIds = null;
     _isScanningBodies = false;
     _isScanningFiles = false;
@@ -126,7 +181,7 @@ class MasterSearchController extends ChangeNotifier {
     _results = [];
     _matchedIds.clear();
     _matchScopes.clear();
-    _pendingAsyncEntries.clear();
+    _resetPending();
     _activeSnapshotIds = {for (final e in entriesSnapshot) e.id};
     _isScanningBodies = false;
     _isScanningFiles = false;
@@ -208,7 +263,8 @@ class MasterSearchController extends ChangeNotifier {
   }
 
   /// Dynamically updates or inserts [entry] in search results if an active query matches.
-  void updateOrAddEntry(IndexEntry entry) {
+  void updateOrAddEntry(IndexEntry entry,
+      {String? filePath, int Function()? rotation}) {
     final query = _query;
     if (_isDisposed || query == null || query.isEmpty || _results == null) {
       return;
@@ -221,7 +277,10 @@ class MasterSearchController extends ChangeNotifier {
     final offloadInline = entry.bodyLocation == BodyLocation.memory &&
         inlineBytes > BodyDecodeService.computeThreshold;
 
-    if (offloadInline) {
+    final scanDisk =
+        entry.bodyLocation == BodyLocation.file && filePath != null;
+    final asyncBody = offloadInline || scanDisk;
+    if (asyncBody) {
       _pendingAsyncEntries[entry.id] = entry;
     } else {
       _pendingAsyncEntries.remove(entry.id);
@@ -237,7 +296,8 @@ class MasterSearchController extends ChangeNotifier {
         : <SearchMatchScope>{};
 
     final existingScopes = _matchScopes[entry.id];
-    if (existingScopes != null &&
+    if (!scanDisk &&
+        existingScopes != null &&
         existingScopes.contains(SearchMatchScope.body) &&
         entry.bodyLocation == BodyLocation.file) {
       scopes.add(SearchMatchScope.body);
@@ -261,7 +321,7 @@ class MasterSearchController extends ChangeNotifier {
         _matchScopes[entry.id] = scopes;
         _notifyThrottled();
       }
-    } else if (!offloadInline) {
+    } else if (!asyncBody) {
       if (isExisting) {
         _results!.removeWhere((e) => e.id == entry.id);
         _matchedIds.remove(entry.id);
@@ -275,16 +335,16 @@ class MasterSearchController extends ChangeNotifier {
       }
     }
 
-    if (offloadInline) {
+    if (scanDisk && scopes.isNotEmpty) _pendingAsyncEntries.remove(entry.id);
+    if (asyncBody && (scopes.isEmpty || !scanDisk)) {
       final gen = _generation;
       final queryLower = query.trim().toLowerCase();
       unawaited(() async {
         bool matched;
         try {
-          matched = await SearchService.matchInlineBodyAsync(
-            entry,
-            queryLower,
-          );
+          matched = scanDisk
+              ? await _matchDisk(entry, filePath, queryLower, rotation)
+              : await SearchService.matchInlineBodyAsync(entry, queryLower);
         } catch (e) {
           if (e is Error && e is! StateError) rethrow;
           if (!_isDisposed &&
@@ -371,7 +431,7 @@ class MasterSearchController extends ChangeNotifier {
     _generation++;
     _throttleTimer?.cancel();
     _throttleTimer = null;
-    _pendingAsyncEntries.clear();
+    _resetPending();
     _activeSnapshotIds = null;
     _matchScopes.clear();
     _results = null;

@@ -55,6 +55,40 @@ class IndexEntry extends RequestSummary {
   /// Domain pre-parsed from [url] at creation time.
   final String domain;
 
+  /// If disk is unavailable, keep a bounded prefix and mark data loss so
+  /// neither replay nor export mistakes it for a complete body.
+  IndexEntry boundFallback(int available) {
+    final req = inlineRequestBody;
+    final res = inlineResponseBody;
+    final total = (req?.length ?? 0) + (res?.length ?? 0);
+    if (total == 0 || total <= available) return this;
+    final fairShare = available > 0 ? available ~/ 2 : 0;
+    int limit(int other) {
+      final unused = available - other;
+      final share = unused > fairShare ? unused : fairShare;
+      return share < 1024 ? 1024 : share;
+    }
+
+    final reqLimit = limit(res?.length ?? 0);
+    final resLimit = limit(req?.length ?? 0);
+    BodyTruncation lost(BodyTruncation t, int size) => BodyTruncation(
+        originalBytes: t.originalBytes,
+        retainedBytes: size,
+        stage: TruncationStage.storage);
+    return copyWith(
+      inlineRequestBody:
+          req != null && req.length > reqLimit ? req.sublist(0, reqLimit) : req,
+      inlineResponseBody:
+          res != null && res.length > resLimit ? res.sublist(0, resLimit) : res,
+      requestTruncation: req != null && req.length > reqLimit
+          ? lost(requestTruncation, reqLimit)
+          : requestTruncation,
+      responseTruncation: res != null && res.length > resLimit
+          ? lost(responseTruncation, resLimit)
+          : responseTruncation,
+    );
+  }
+
   /// Returns a copy of this entry with the given fields replaced.
   IndexEntry copyWith({
     String? id,

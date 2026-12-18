@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/adapter.dart';
@@ -84,7 +86,7 @@ void main() {
 
   test('restart never aliases the body of an older request', () async {
     final writer = WriterIsolate(
-      const InterceptlySettings(bodyOffloadThreshold: 1),
+      const EngineSettings(bodyOffloadThreshold: 1),
     );
     addTearDown(writer.dispose);
     await writer.start(tempDirPath: dir.path, fileName: 'restart.tmp');
@@ -132,7 +134,7 @@ void main() {
       'restart before IndexEntry is confirmed on main isolate preserves rotation and never aliases bodies',
       () async {
     final writer = WriterIsolate(
-      const InterceptlySettings(bodyOffloadThreshold: 1),
+      const EngineSettings(bodyOffloadThreshold: 1),
     );
     addTearDown(writer.dispose);
     // 12 bytes = exact packed length of a 4-byte response body ('0000' or 'AAAA').
@@ -221,7 +223,7 @@ void main() {
 
   test('MCP can read beyond UI preview budget', () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(maxUiPreviewBytes: 8),
+      settings: const EngineSettings(maxUiPreviewBytes: 8),
     );
     addTearDown(engine.dispose);
     engine.recordEntryForTesting(
@@ -273,7 +275,7 @@ void main() {
   test('active realtime session keeps recording after clear and eviction',
       () async {
     final engine = InterceptlyEngine(
-      settings: InterceptlySettings(
+      settings: EngineSettings(
         persistToDisk: false,
         maxEntries: 2,
         shouldCapture: (_) => true,
@@ -316,7 +318,7 @@ void main() {
   test('HTTP completing or failing after clear does not resurrect a request',
       () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(
+      settings: const EngineSettings(
         persistToDisk: false,
         maxEntries: 1,
       ),
@@ -545,7 +547,7 @@ void main() {
 
   test('concurrent clear and clearRealtime resolve correct scopes', () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(persistToDisk: false),
+      settings: const EngineSettings(persistToDisk: false),
     );
     addTearDown(engine.dispose);
     await engine.initialize();
@@ -571,7 +573,7 @@ void main() {
   test('clearRest preserves realtime and clearRealtime preserves rest',
       () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(persistToDisk: false),
+      settings: const EngineSettings(persistToDisk: false),
     );
     addTearDown(engine.dispose);
     await engine.initialize();
@@ -605,7 +607,7 @@ void main() {
 
   test('same-scope clear coalesces to identical future', () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(persistToDisk: false),
+      settings: const EngineSettings(persistToDisk: false),
     );
     addTearDown(engine.dispose);
     await engine.initialize();
@@ -668,7 +670,7 @@ void main() {
           ),
         );
     final writer = WriterIsolate(
-      const InterceptlySettings(
+      const EngineSettings(
         maxQueuedEvents: 5,
         bodyOffloadThreshold: 1000000,
       ),
@@ -699,7 +701,7 @@ void main() {
   });
 
   test('dispose during restart kills just-started isolate', () async {
-    final writer = WriterIsolate(const InterceptlySettings());
+    final writer = WriterIsolate(const EngineSettings());
     addTearDown(() async {
       try {
         await writer.dispose();
@@ -714,7 +716,7 @@ void main() {
   });
 
   test('clear no-ops after dispose', () async {
-    final writer = WriterIsolate(const InterceptlySettings());
+    final writer = WriterIsolate(const EngineSettings());
     addTearDown(() async {
       try {
         await writer.dispose();
@@ -764,7 +766,7 @@ void main() {
 
   test('stale generation capture does not resurrect after clear', () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(persistToDisk: false),
+      settings: const EngineSettings(persistToDisk: false),
     );
     addTearDown(engine.dispose);
     await engine.initialize();
@@ -819,7 +821,7 @@ void main() {
 
   test('part all applies offset window per body', () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(maxUiPreviewBytes: 8),
+      settings: const EngineSettings(maxUiPreviewBytes: 8),
     );
     addTearDown(engine.dispose);
     engine.recordEntryForTesting(
@@ -930,7 +932,7 @@ void main() {
           responseHeaders: const {},
         );
     final pipeline = CapturePipeline(
-      settings: const InterceptlySettings(maxQueuedEvents: 2),
+      settings: const EngineSettings(maxQueuedEvents: 2),
       sessionId: 'd',
       onEntryReady: (_) {},
     );
@@ -956,7 +958,7 @@ void main() {
   test('manual pause survives configure and gates every capture path',
       () async {
     final engine = InterceptlyEngine(
-      settings: const InterceptlySettings(persistToDisk: false),
+      settings: const EngineSettings(persistToDisk: false),
     );
     addTearDown(() async {
       try {
@@ -967,7 +969,7 @@ void main() {
 
     engine.disable();
     engine.configure(
-      const InterceptlySettings(persistToDisk: false, maxEntries: 10),
+      const EngineSettings(persistToDisk: false, maxEntries: 10),
     );
     expect(engine.isEnabled, isFalse);
 

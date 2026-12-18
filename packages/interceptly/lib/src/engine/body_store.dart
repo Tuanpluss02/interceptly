@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Append-only binary store backed by a single temp file.
+import 'payload_segments.dart';
+
+/// Append-only binary store with session-scoped temporary files.
 ///
 /// **Important:** [initForWrite] must be called from the WRITER ISOLATE with
 /// a pre-resolved [dirPath] — do NOT call [getTemporaryDirectory] inside
@@ -10,6 +12,7 @@ import 'dart:typed_data';
 /// Reading is done exclusively from the main isolate via the static
 /// [readBytes] helper, which never modifies the file.
 class BodyStore {
+  static int _localEpoch = 0;
   static const kFileName = 'interceptly_session.tmp';
 
   /// Maximum temporary file size in bytes before automatic rotation occurs.
@@ -19,9 +22,12 @@ class BodyStore {
   BodyStore({
     int maxFileBytes = kMaxFileBytes,
     this.onRotate,
+    this.segmentBytes,
   }) : _maxFileBytes = maxFileBytes;
 
   final int _maxFileBytes;
+  final int? segmentBytes;
+  PayloadSegments? _segments;
 
   /// Optional callback invoked synchronously whenever [_rotationCount] increments.
   final void Function(int rotationCount)? onRotate;
@@ -55,8 +61,16 @@ class BodyStore {
     String fileName = kFileName,
     bool preserveExisting = false,
     int initialRotationCount = 0,
+    int? writerEpoch,
   }) async {
     _file = File('$dirPath/$fileName');
+    final target = segmentBytes;
+    if (target != null) {
+      _segments = PayloadSegments(_file, _maxFileBytes, target);
+      if (preserveExisting) {
+        await _segments!.resume(writerEpoch ?? ++_localEpoch);
+      }
+    }
     if (preserveExisting && await _file.exists()) {
       final existingLength = await _file.length();
       _raf = await _file.open(mode: FileMode.writeOnlyAppend);
@@ -84,6 +98,16 @@ class BodyStore {
     if (_raf == null) {
       throw const FileSystemException('BodyStore has no open file handle');
     }
+    final segments = _segments;
+    if (segments != null) {
+      if (bytes.length > _maxFileBytes) {
+        throw const FileSystemException('Payload exceeds disk budget');
+      }
+      if (segments.shouldSpill(_currentOffset, bytes.length)) {
+        final address = await segments.append(bytes, _raf!);
+        return (address, bytes.length);
+      }
+    }
     if (_currentOffset + bytes.length > _maxFileBytes) {
       final ok = await rotate();
       if (!ok) {
@@ -110,6 +134,7 @@ class BodyStore {
   /// When this returns `false` the store is left unusable (no open handle)
   /// until [resetFile] or [initForWrite] reopens it.
   Future<bool> rotate() async {
+    await _segments?.clear();
     try {
       await _raf?.flush();
     } catch (_) {}
@@ -166,7 +191,11 @@ class BodyStore {
       }
       await targetFile.create(recursive: true);
       _raf = await targetFile.open(mode: FileMode.writeOnlyAppend);
+      await _segments?.clear();
       _file = targetFile;
+      if (segmentBytes != null) {
+        _segments = PayloadSegments(_file, _maxFileBytes, segmentBytes!);
+      }
       _currentOffset = 0;
       _rotationCount++;
       onRotate?.call(_rotationCount);
@@ -202,6 +231,7 @@ class BodyStore {
 
   /// Flushes and closes the open file handle without deleting the backing file.
   Future<void> close() async {
+    await _segments?.close();
     try {
       await _raf?.flush();
     } catch (_) {}
@@ -210,6 +240,7 @@ class BodyStore {
   }
 
   Future<void> dispose() async {
+    await _segments?.clear();
     await _raf?.close();
     _raf = null;
     try {
@@ -241,9 +272,9 @@ class BodyStore {
     int offset,
     int length,
   ) async {
-    final raf = await openReadHandle(filePath);
+    final raf = await openReadHandle(PayloadSegments.path(filePath, offset));
     try {
-      return await readWithHandle(raf, offset, length);
+      return await readWithHandle(raf, offset % PayloadSegments.stride, length);
     } finally {
       await raf.close();
     }
@@ -274,7 +305,9 @@ class BodyStore {
           final fileName = entity.path.split(RegExp(r'[/\\]')).last;
           if (fileName.startsWith('interceptly_') &&
               fileName.endsWith('.tmp') &&
-              (activeBaseName == null || fileName != activeBaseName)) {
+              (activeBaseName == null ||
+                  (fileName != activeBaseName &&
+                      !fileName.startsWith('$activeBaseName.')))) {
             try {
               if (threshold != null) {
                 final lastModified = entity.lastModifiedSync();

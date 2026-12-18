@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/model/realtime_protocol_type.dart';
 import '../../scope/interceptly_scope.dart';
 import '../../interceptly_theme.dart';
@@ -14,6 +14,7 @@ class RealtimeChatBar extends StatefulWidget {
   /// Explicit flag indicating whether sending is supported/allowed.
   /// If null, defaults to [InterceptlyScopeController.canSendRealtimeMessage].
   final bool? canSend;
+  final bool sending;
 
   /// Protocol type of the connection.
   /// If null, defaults to [InterceptlyScopeController.getRealtimeProtocol].
@@ -35,6 +36,7 @@ class RealtimeChatBar extends StatefulWidget {
     super.key,
     required this.sessionId,
     this.canSend,
+    this.sending = false,
     this.protocolType,
     required this.textController,
     this.eventController,
@@ -91,7 +93,7 @@ class _RealtimeChatBarState extends State<RealtimeChatBar> {
       RealtimeProtocolType.webSocket;
 
   bool get _isSendEnabled {
-    if (!_effectiveCanSend) return false;
+    if (!_effectiveCanSend || widget.sending) return false;
     final text = widget.textController.text.trim();
     return text.isNotEmpty;
   }
@@ -242,7 +244,8 @@ class _RealtimeChatBarState extends State<RealtimeChatBar> {
                   color: canSend
                       ? InterceptlyTheme.textSecondary
                       : InterceptlyTheme.textMuted,
-                  onPressed: widget.onExpand,
+                  onPressed:
+                      canSend && !widget.sending ? widget.onExpand : null,
                 ),
                 IconButton(
                   key: const ValueKey('realtime_chat_send_button'),

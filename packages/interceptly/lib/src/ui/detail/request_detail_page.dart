@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 import 'package:interceptly/src/ui/widgets/interceptly_text_field.dart';
 
+import '../../engine/body_decode_service.dart';
 import '../../model/body_truncation.dart';
 import '../../model/index_entry.dart';
 import '../../model/request_record.dart';
@@ -45,7 +46,7 @@ class _RequestDetailPageState extends State<RequestDetailPage>
   late TabController _tabController;
   late RequestSummary _currentEntry;
   final TextEditingController _searchController = TextEditingController();
-  late Future<RequestRecord> _recordFuture;
+
   final GlobalKey _fabKey = GlobalKey();
   late InterceptlyScopeController _scope;
   bool _initialized = false;
@@ -56,10 +57,9 @@ class _RequestDetailPageState extends State<RequestDetailPage>
   RequestRecord? _cachedRecord;
   List<DetailMatch> _cachedMatches = const [];
 
-  String? _parsedReqForId;
-  dynamic _parsedReq;
-  String? _parsedResForId;
-  dynamic _parsedRes;
+  bool _parsingBodies = false;
+  Object? _parsedReq;
+  Object? _parsedRes;
 
   final Set<int> _visitedTabs = {0};
   int _detailLoadGeneration = 0;
@@ -89,16 +89,7 @@ class _RequestDetailPageState extends State<RequestDetailPage>
       _initialized = true;
       _scope = InterceptlyScope.read(context);
       _scope.addListener(_onScopeChanged);
-      _recordFuture = _loadDetailForEntry(_currentEntry);
-      _recordFuture.then((record) {
-        if (mounted) {
-          setState(() {
-            _cachedRecord = record;
-          });
-          _parseBodiesAsync(record);
-          _recomputeMatchesAsync();
-        }
-      });
+      _refreshDetail(_currentEntry);
     }
   }
 
@@ -142,14 +133,22 @@ class _RequestDetailPageState extends State<RequestDetailPage>
 
   Future<void> _refreshDetail(RequestSummary entry) async {
     final generation = ++_detailLoadGeneration;
-    final future = _loadDetailForEntry(entry);
-    _recordFuture = future;
-    final record = await future;
+    final record = await _loadDetailForEntry(entry);
     if (!mounted || generation != _detailLoadGeneration) return;
     setState(() {
       _cachedRecord = record;
+      _parsedReq = _parsedRes = null;
+      _parsingBodies = true;
+      _matchesGeneration++;
+      _cachedMatches = const [];
     });
-    _parseBodiesAsync(record);
+    final parsed = await _parseBodiesAsync(record);
+    if (!mounted || generation != _detailLoadGeneration) return;
+    setState(() {
+      _parsingBodies = false;
+      _parsedReq = parsed.request;
+      _parsedRes = parsed.response;
+    });
     _recomputeMatchesAsync();
   }
 
@@ -172,7 +171,7 @@ class _RequestDetailPageState extends State<RequestDetailPage>
 
   Future<void> _recomputeMatchesAsync() async {
     final record = _cachedRecord;
-    if (record == null) {
+    if (record == null || _parsingBodies) {
       _cachedMatches = const [];
       return;
     }
@@ -234,29 +233,29 @@ class _RequestDetailPageState extends State<RequestDetailPage>
     }
   }
 
-  Future<void> _parseBodiesAsync(RequestRecord record) async {
+  Future<({Object? request, Object? response})> _parseBodiesAsync(
+      RequestRecord record) async {
     /// Decodes whatever the detail view is allowed to show.
     ///
     /// Raw [bytes] are preferred because they avoid a lossy text round-trip,
     /// but only when the body was not preview-truncated. Otherwise the full
     /// buffer would be decoded and rendered, defeating
-    /// [InterceptlySettings.maxUiPreviewBytes] and contradicting the notice
+    /// the UI preview limit and contradicting the notice
     /// shown above the body.
     Future<dynamic> parseOne(
       String? preview,
       Uint8List? bytes, {
       required bool previewTruncated,
     }) async {
+      if (preview != null && BodyDecodeService.isPlaceholder(preview)) {
+        return preview;
+      }
       if (!previewTruncated && bytes != null && bytes.isNotEmpty) {
         final buf = bytes;
         if (buf.length > 50 * 1024) {
           return compute(_decodeBytesToJson, buf);
         }
-        try {
-          return jsonDecode(utf8.decode(buf));
-        } catch (_) {
-          return _decodeBytesToJson(buf);
-        }
+        return _decodeBytesToJson(buf);
       }
 
       if (preview == null || preview.isEmpty) return preview;
@@ -278,33 +277,11 @@ class _RequestDetailPageState extends State<RequestDetailPage>
       previewTruncated: record.responseTruncation.isPreviewOnly ||
           record.responseTruncation.stage == TruncationStage.storageAndPreview,
     );
-    final reqParsed = await reqFuture;
-    final resParsed = await resFuture;
-
-    if (!mounted || _cachedRecord?.id != record.id) return;
-    setState(() {
-      _parsedReqForId = record.id;
-      _parsedReq = reqParsed;
-      _parsedResForId = record.id;
-      _parsedRes = resParsed;
-    });
+    return (request: await reqFuture, response: await resFuture);
   }
 
-  static dynamic _decodeBytesToJson(Uint8List bytes) {
-    try {
-      return jsonDecode(utf8.decode(bytes));
-    } catch (_) {
-      try {
-        final slice = bytes.length > 2 * 1024 * 1024
-            ? bytes.sublist(0, 2 * 1024 * 1024)
-            : bytes;
-        final text = utf8.decode(slice, allowMalformed: true);
-        return jsonDecodeSafe(text);
-      } catch (e) {
-        return e.toString();
-      }
-    }
-  }
+  static Object? _decodeBytesToJson(Uint8List bytes) =>
+      jsonDecodeSafe(utf8.decode(bytes, allowMalformed: true));
 
   @override
   void dispose() {
@@ -323,12 +300,10 @@ class _RequestDetailPageState extends State<RequestDetailPage>
     if (content == null || content.isEmpty) return content;
     final record = _cachedRecord;
     if (record != null) {
-      if (identical(content, record.requestBodyPreview) &&
-          _parsedReqForId == record.id) {
+      if (identical(content, record.requestBodyPreview)) {
         return _parsedReq;
       }
-      if (identical(content, record.responseBodyPreview) &&
-          _parsedResForId == record.id) {
+      if (identical(content, record.responseBodyPreview)) {
         return _parsedRes;
       }
     }
@@ -486,6 +461,7 @@ class _RequestDetailPageState extends State<RequestDetailPage>
                             });
                           },
                           onSubmitted: (value) {
+                            _searchDebounce?.cancel();
                             setState(() {
                               _query = value.trim();
                               _currentMatchIndex = 0;
@@ -526,18 +502,26 @@ class _RequestDetailPageState extends State<RequestDetailPage>
                               scrollTrigger: _scrollNavGeneration,
                               now: widget.nowProvider,
                             );
+                            Widget bodyTab(
+                                int index, Widget Function() buildTab) {
+                              if (!_visitedTabs.contains(index)) {
+                                return const SizedBox.shrink();
+                              }
+                              if (_parsingBodies) {
+                                return const Center(
+                                    child: CircularProgressIndicator());
+                              }
+                              return buildTab();
+                            }
+
                             return IndexedStack(
                               index: tabIndex,
                               children: [
                                 _visitedTabs.contains(0)
                                     ? tabsBuilder.buildOverviewTab()
                                     : const SizedBox.shrink(),
-                                _visitedTabs.contains(1)
-                                    ? tabsBuilder.buildRequestTab()
-                                    : const SizedBox.shrink(),
-                                _visitedTabs.contains(2)
-                                    ? tabsBuilder.buildResponseTab()
-                                    : const SizedBox.shrink(),
+                                bodyTab(1, tabsBuilder.buildRequestTab),
+                                bodyTab(2, tabsBuilder.buildResponseTab),
                                 _visitedTabs.contains(3)
                                     ? tabsBuilder.buildErrorTab()
                                     : const SizedBox.shrink(),
@@ -821,6 +805,7 @@ class _RequestDetailPageState extends State<RequestDetailPage>
               constraints: const BoxConstraints(),
               splashRadius: 16,
               onPressed: () {
+                _searchDebounce?.cancel();
                 _searchController.clear();
                 setState(() {
                   _query = '';

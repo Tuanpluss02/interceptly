@@ -5,6 +5,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,7 +95,7 @@ void main() {
       _mockTempDir(() async => blocker.path);
 
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           bodyOffloadThreshold: 4,
           persistToDisk: false,
         ),
@@ -132,7 +134,7 @@ void main() {
   group('Session settings and filters', () {
     test('shouldCapture ignores matching requests completely', () async {
       final session = InterceptlyEngine(
-        settings: InterceptlySettings(
+        settings: EngineSettings(
           shouldCapture: (url) => !url.contains('/sensitive'),
         ),
       );
@@ -185,7 +187,7 @@ void main() {
 
       await Interceptly.init(
         navigatorKey: navKey,
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxBodyBytes: 1024,
         ),
         showFloatingButton: false,

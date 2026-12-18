@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
+import '../engine/realtime_store.dart' show PayloadFailure;
 import '../engine/interceptly_engine.dart';
 import '../model/realtime_frame.dart';
 import 'service_extension_exception.dart';
@@ -146,7 +147,7 @@ abstract final class RealtimeExtensionHandlers {
       );
     }
 
-    final dynamic rawPayload = await engine.loadRealtimePayload(frame);
+    final rawPayload = await engine.loadRealtimePayload(frame);
     String payloadStr;
     bool isBinary = false;
 
@@ -156,7 +157,11 @@ abstract final class RealtimeExtensionHandlers {
       isBinary = true;
       payloadStr = base64Encode(rawPayload);
     } else {
-      payloadStr = frame.shortPreview;
+      throw ServiceExtensionException(
+          developer.ServiceExtensionResponse.invalidParams,
+          rawPayload is PayloadFailure
+              ? rawPayload.message
+              : 'Payload unavailable');
     }
 
     final offset = int.tryParse(parameters['offset'] ?? '0') ?? 0;

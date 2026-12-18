@@ -5,6 +5,8 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,8 @@ import 'package:interceptly/src/engine/interceptly_engine.dart';
 import 'package:interceptly/src/ui/scope/interceptly_scope.dart';
 import 'package:interceptly/src/ui/detail/request_detail_page.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_viewer.dart';
+
+import '../helpers/pump_isolate.dart';
 
 class _MockSessionScopeController extends InterceptlyScopeController {
   _MockSessionScopeController({required this.record, InterceptlyEngine? engine})
@@ -313,7 +317,7 @@ void main() {
     test('exact 2MB payload: full bytes kept in file and UI is NOT truncated',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxBodyBytes: 50 * 1024 * 1024,
           maxUiPreviewBytes: 2 * 1024 * 1024,
         ),
@@ -362,7 +366,7 @@ void main() {
     test('2MB + 1 byte payload: full bytes kept in file and UI IS truncated',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxBodyBytes: 50 * 1024 * 1024,
           maxUiPreviewBytes: 2 * 1024 * 1024,
         ),
@@ -459,7 +463,7 @@ void main() {
         () async {
       for (final maxBodySetting in [0, -1, -500]) {
         final session = InterceptlyEngine(
-          settings: InterceptlySettings(
+          settings: EngineSettings(
             maxBodyBytes: maxBodySetting,
             maxUiPreviewBytes: 100 * 1024,
           ),
@@ -605,11 +609,13 @@ void main() {
         'banner does not display when payload is <= 2MB and untruncated',
         (tester) async {
       const smallSize = 2 * 1024 * 1024;
+      final body = '{"test":"small","padding":"${'x' * (smallSize - 29)}"}';
+      expect(body.length, smallSize);
       final record = _buildTestRecord(
         id: 'banner_small',
         responseSizeBytes: smallSize,
-        responseBodyBytes: Uint8List(smallSize),
-        responseBodyPreview: '{"test":"small"}',
+        responseBodyBytes: Uint8List.fromList(body.codeUnits),
+        responseBodyPreview: body,
       );
       final entry = _buildTestIndexEntry(record);
       final controller = _MockSessionScopeController(record: record);
@@ -630,7 +636,8 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Response'));
-      await tester.pumpAndSettle();
+      await pumpIsolate(tester);
+      expect(find.textContaining('small', findRichText: true), findsOneWidget);
 
       expect(find.textContaining('Body truncated preview'), findsNothing);
       expect(find.text('Export Full'), findsNothing);

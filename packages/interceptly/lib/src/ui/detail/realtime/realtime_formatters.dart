@@ -1,7 +1,37 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:interceptly/src/model/realtime_frame.dart';
+
+import '../../widgets/json_viewer/json_viewer_style.dart';
+
+TextSpan highlightedFrameText(String text, String query) {
+  if (query.isEmpty) return TextSpan(text: text);
+  final lower = text.toLowerCase();
+  final needle = query.toLowerCase();
+  final spans = <TextSpan>[];
+  var cursor = 0;
+  while (cursor < text.length) {
+    final start = lower.indexOf(needle, cursor);
+    if (start < 0 || start + needle.length > text.length) break;
+    if (start > cursor) {
+      spans.add(TextSpan(text: text.substring(cursor, start)));
+    }
+    cursor = start + needle.length;
+    while (cursor + needle.length <= text.length &&
+        lower.startsWith(needle, cursor)) {
+      cursor += needle.length;
+    }
+    spans.add(TextSpan(
+      text: text.substring(start, cursor),
+      style: const TextStyle(backgroundColor: JsonViewerColors.highlight),
+    ));
+  }
+  if (spans.isEmpty) return TextSpan(text: text);
+  if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
+  return TextSpan(children: spans);
+}
 
 /// Formats a [DateTime] into `HH:mm:ss.SSS` for realtime log rows.
 String formatFrameTimestamp(DateTime dt) {

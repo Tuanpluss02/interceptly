@@ -166,8 +166,8 @@ class _WebSocketChannelSender implements RealtimeConnectionSender {
   bool get canSend => !_channel.scope.isClosed;
 
   @override
-  Future<void> send(RealtimeMessageDraft draft) {
+  Future<void> send(RealtimeMessageDraft draft) async {
+    if (!canSend) throw StateError('WebSocket connection is closed');
     _channel.sink.add(draft.payload);
-    return Future<void>.value();
   }
 }

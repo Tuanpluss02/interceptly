@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -17,6 +19,66 @@ void main() {
 
   tearDown(() async {
     await Interceptly.resetForTesting();
+  });
+
+  test('in-flight frames become settled after failure and leave on eviction',
+      () {
+    final buffer = DynamicCircularBuffer(maxCapacity: 1);
+    final frame = RealtimeFrame.memoryText(
+        id: 'x',
+        sessionId: 's',
+        direction: FrameDirection.incoming,
+        text: 'abc',
+        preEncodedBytes: Uint8List(3));
+    buffer.add(frame, writing: true);
+    expect(buffer.inlineBytes, 3);
+    expect(buffer.settledBytes, 0);
+    expect(buffer.replaceById('x', frame), isTrue);
+    expect(buffer.settledBytes, 3);
+    buffer.evictOldest();
+    expect(buffer.inlineBytes, 0);
+    expect(buffer.settledBytes, 0);
+  });
+
+  test('late frames are ignored until the same session reopens', () async {
+    final engine =
+        InterceptlyEngine(settings: const EngineSettings(persistToDisk: false));
+    addTearDown(engine.dispose);
+    void open() =>
+        engine.recordRealtimeConnection(id: 's', url: 'wss://example.com');
+    Future<void> send(String id) =>
+        engine.recordRealtimeFrame(RealtimeFrame.text(
+            id: id,
+            sessionId: 's',
+            direction: FrameDirection.incoming,
+            text: id));
+    open();
+    await send('first');
+    engine.closeRealtimeConnection('s');
+    await send('late');
+    open();
+    await send('next');
+    expect(engine.getRealtimeFrames('s').map((f) => f.id), ['first', 'next']);
+  });
+
+  test('limited frame preview leaves the original text and binary intact',
+      () async {
+    final engine = InterceptlyEngine();
+    addTearDown(engine.dispose);
+    final frame = RealtimeFrame.text(
+        id: 'f',
+        sessionId: 's',
+        direction: FrameDirection.incoming,
+        text: 'a😀b');
+    expect(await engine.loadRealtimePreview(frame, 4), 'a');
+    expect(await engine.loadRealtimePayload(frame), 'a😀b');
+    final binary = RealtimeFrame.memoryBinary(
+        id: 'b',
+        sessionId: 's',
+        direction: FrameDirection.incoming,
+        bytes: Uint8List.fromList([1, 2, 3]));
+    expect(await engine.loadRealtimePreview(binary, 2), [1, 2]);
+    expect(await engine.loadRealtimePayload(binary), [1, 2, 3]);
   });
 
   group('InterceptlyEngine Realtime Frame Recording', () {
@@ -117,7 +179,7 @@ void main() {
         'drops oldest frames and retains newest when exceeding maxFramesPerSession',
         () {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(maxFramesPerSession: 3),
+        settings: const EngineSettings(maxFramesPerSession: 3),
       );
       addTearDown(engine.dispose);
 
@@ -143,7 +205,7 @@ void main() {
     test('retains newest frames when maxFramesPerSession shrinks via configure',
         () {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(maxFramesPerSession: 5),
+        settings: const EngineSettings(maxFramesPerSession: 5),
       );
       addTearDown(engine.dispose);
 
@@ -160,7 +222,7 @@ void main() {
       expect(engine.getRealtimeFrames('ws-shrink').length, equals(5));
 
       engine.configure(
-        const InterceptlySettings(maxFramesPerSession: 2),
+        const EngineSettings(maxFramesPerSession: 2),
       );
 
       final shrunk = engine.getRealtimeFrames('ws-shrink');
@@ -175,7 +237,7 @@ void main() {
         () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(maxFramesPerSession: 100),
+          settings: const EngineSettings(maxFramesPerSession: 100),
         );
         addTearDown(engine.dispose);
 
@@ -352,7 +414,7 @@ void main() {
 
     test('truncates binary and text payload according to maxBodyBytes', () {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(maxBodyBytes: 8),
+        settings: const EngineSettings(maxBodyBytes: 8),
       );
       addTearDown(engine.dispose);
       final collector = DefaultRealtimeTrafficCollector(engine: engine);
@@ -386,7 +448,7 @@ void main() {
 
     test('respects shouldCapture filter for realtime connections', () {
       final engine = InterceptlyEngine(
-        settings: InterceptlySettings(
+        settings: EngineSettings(
           shouldCapture: (url) => !url.contains('health-check'),
         ),
       );
@@ -570,7 +632,7 @@ void main() {
     test(
         'InterceptlySettings includes realtimeBodyOffloadThreshold and maxTotalRealtimeFrames',
         () {
-      const defaultSettings = InterceptlySettings();
+      const defaultSettings = EngineSettings();
       expect(defaultSettings.realtimeBodyOffloadThreshold, equals(32 * 1024));
       expect(defaultSettings.maxTotalRealtimeFrames, equals(5000));
 
@@ -631,7 +693,7 @@ void main() {
         'handshake shouldCapture predicate is evaluated once and cached on RealtimeSessionScope',
         () {
       var checkCount = 0;
-      final settings = InterceptlySettings(
+      final settings = EngineSettings(
         shouldCapture: (url) {
           checkCount++;
           return url.contains('allowed');
@@ -1004,7 +1066,7 @@ void main() {
     test('frames >= 32 KB are offloaded to temp file and lazy-loaded',
         () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           realtimeBodyOffloadThreshold: 32 * 1024,
         ),
       );
@@ -1045,6 +1107,8 @@ void main() {
       expect(frames[1].fileOffset, isNotNull);
       expect(frames[1].fileLength, equals(40 * 1024));
 
+      expect(await engine.loadRealtimePreview(frames[1], 128),
+          largeText.substring(0, 128));
       final loadedLarge = await engine.loadRealtimePayload(frames[1]);
       expect(loadedLarge, equals(largeText));
     });
@@ -1052,7 +1116,7 @@ void main() {
     test('large binary frame is offloaded and loaded back as Uint8List',
         () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           realtimeBodyOffloadThreshold: 1024,
         ),
       );
@@ -1083,8 +1147,7 @@ void main() {
       expect(loaded, equals(largeBytes));
     });
 
-    test(
-        'expired frame returns graceful expiration placeholder after file rotation',
+    test('expired frame returns typed expiration failure after file rotation',
         () async {
       final store = RealtimeStore(
         maxFramesPerSession: 100,
@@ -1116,7 +1179,7 @@ void main() {
       await store.bodyStore.rotate();
 
       final result = await store.loadPayload(frame);
-      expect(result, contains('expired due to file rotation'));
+      expect(result, PayloadFailure.expired);
     });
 
     test(

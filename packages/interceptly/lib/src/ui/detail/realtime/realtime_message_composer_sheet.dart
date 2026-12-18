@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/model/realtime_protocol_type.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 
@@ -11,6 +11,7 @@ class RealtimeMessageComposerSheet extends StatefulWidget {
 
   /// Initial event name if editing an existing message (Socket.IO).
   final String? initialEvent;
+  final bool connected;
 
   /// Initial message payload text.
   final String? initialPayload;
@@ -22,6 +23,7 @@ class RealtimeMessageComposerSheet extends StatefulWidget {
     super.key,
     this.protocolType = RealtimeProtocolType.webSocket,
     this.initialEvent,
+    this.connected = true,
     this.initialPayload,
     required this.onSend,
   });
@@ -37,6 +39,7 @@ class _RealtimeMessageComposerSheetState
   late final TextEditingController _payloadController;
   String? _jsonWarning;
   bool _isSending = false;
+  bool _sendFailed = false;
 
   @override
   void initState() {
@@ -62,7 +65,7 @@ class _RealtimeMessageComposerSheetState
   }
 
   bool get _isSendEnabled {
-    if (_isSending) return false;
+    if (_isSending || !widget.connected) return false;
     final payload = _payloadController.text.trim();
     return payload.isNotEmpty;
   }
@@ -98,6 +101,8 @@ class _RealtimeMessageComposerSheetState
       if (mounted) {
         Navigator.of(context).pop();
       }
+    } catch (_) {
+      if (mounted) setState(() => _sendFailed = true);
     } finally {
       if (mounted) {
         setState(() => _isSending = false);
@@ -150,7 +155,7 @@ class _RealtimeMessageComposerSheetState
                   ),
                   OutlinedButton.icon(
                     key: const ValueKey('realtime_composer_format_button'),
-                    onPressed: _formatJson,
+                    onPressed: _isSending ? null : _formatJson,
                     icon: const Icon(Icons.data_object, size: 14),
                     label: const Text('Format JSON'),
                     style: OutlinedButton.styleFrom(
@@ -172,6 +177,7 @@ class _RealtimeMessageComposerSheetState
                 ),
                 const SizedBox(height: 4),
                 TextField(
+                  readOnly: _isSending,
                   key: const ValueKey('realtime_composer_event_input'),
                   controller: _eventController,
                   style: InterceptlyTheme.typography
@@ -200,6 +206,10 @@ class _RealtimeMessageComposerSheetState
                 ),
                 const SizedBox(height: 12),
               ],
+              if (!widget.connected || _sendFailed)
+                Text(!widget.connected
+                    ? 'Connection closed'
+                    : 'Message could not be sent. Try again.'),
               if (_jsonWarning != null) ...[
                 Container(
                   padding:
@@ -236,6 +246,7 @@ class _RealtimeMessageComposerSheetState
               ),
               const SizedBox(height: 4),
               TextField(
+                readOnly: _isSending,
                 key: const ValueKey('realtime_composer_payload_input'),
                 controller: _payloadController,
                 minLines: 8,

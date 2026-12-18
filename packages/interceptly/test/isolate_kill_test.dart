@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -65,7 +67,7 @@ void main() {
   group('WriterIsolate Lifecycle and Cleanup Fallback', () {
     test('cleans up temp file on disk even after immediate termination',
         () async {
-      final writer = WriterIsolate(const InterceptlySettings());
+      final writer = WriterIsolate(const EngineSettings());
       await writer.start(
         tempDirPath: tempDir.path,
         fileName: 'isolate_kill_file.tmp',
@@ -86,7 +88,7 @@ void main() {
     });
 
     test('stream closes gracefully when writer isolate is disposed', () async {
-      final writer = WriterIsolate(const InterceptlySettings());
+      final writer = WriterIsolate(const EngineSettings());
       await writer.start(
         tempDirPath: tempDir.path,
         fileName: 'isolate_stream_close.tmp',
@@ -113,7 +115,7 @@ void main() {
       final readyEntries = <IndexEntry>[];
 
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(maxQueuedEvents: maxQueue),
+        settings: const EngineSettings(maxQueuedEvents: maxQueue),
         sessionId: 'test_queue_sat',
         onEntryReady: readyEntries.add,
       );
@@ -134,7 +136,7 @@ void main() {
         () async {
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(),
+        settings: const EngineSettings(),
         sessionId: 'test_pipeline_disp',
         onEntryReady: readyEntries.add,
       );
@@ -154,7 +156,7 @@ void main() {
     test('recording payload exceeding maxBodyBytes sets hasDataLoss = true',
         () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxBodyBytes: 1024,
           bodyOffloadThreshold: 256,
         ),

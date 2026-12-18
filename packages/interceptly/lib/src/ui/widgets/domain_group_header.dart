@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 import '../../model/domain_group.dart';
 import '../interceptly_theme.dart';

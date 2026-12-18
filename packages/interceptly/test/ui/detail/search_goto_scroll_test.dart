@@ -65,6 +65,60 @@ void main() {
     await Interceptly.resetForTesting();
   });
 
+  test('fallback keeps complete small side and marks discarded bytes', () {
+    final original = _createEntry('ram').copyWith(
+      inlineRequestBody: utf8.encode('hello'),
+      inlineResponseBody: utf8.encode('x' * 8192),
+      requestTruncation: const BodyTruncation.complete(5),
+      responseTruncation: const BodyTruncation.complete(8192),
+    );
+    final entry = original.boundFallback(4096);
+    expect(entry.requestTruncation.hasDataLoss, isFalse);
+    expect(entry.inlineResponseBody?.length, 4091);
+    expect(entry.responseTruncation.hasDataLoss, isTrue);
+    expect(entry.responseTruncation.retainedBytes, 4091);
+    expect(entry.responseTruncation.originalBytes, 8192);
+  });
+
+  test('dense query uses one section entry with all offsets accessible',
+      () async {
+    final data = {'v': 'a' * 100000};
+    final body = jsonEncode(data);
+    final record = RequestRecord(
+        id: 'dense',
+        method: 'GET',
+        url: 'https://example.com',
+        statusCode: 200,
+        durationMs: 10,
+        requestSizeBytes: 0,
+        responseSizeBytes: body.length,
+        timestamp: DateTime(2026),
+        requestHeaders: const {},
+        responseHeaders: const {},
+        responseBodyPreview: body,
+        responseContentType: 'application/json');
+    final matches = await computeMatchesAsync(record, 'a', false);
+    final start = sectionOffset(matches, DetailSection.responseBody);
+    expect(start, greaterThanOrEqualTo(0));
+    expect(matches.length - start, 100000);
+    expect(identical(matches[start], matches.last), isTrue);
+    final lines = JsonLineFlattener(
+            expansion: JsonExpansionState(),
+            activeGlobalIndex: start + 99999,
+            matchCounts: null,
+            lineCountMemo: null,
+            baseTextStyle: const TextStyle())
+        .flatten(data, query: 'a', matchOffset: start);
+    expect(lines.length, 102);
+    expect(lines.singleWhere((l) => l.hasActiveMatch).realLineNumber, 101);
+    expect(lines[2].spans.single.text, 'a' * 1000);
+    expect(JsonLineFlattener.moveWithinRow(lines, 100, start + 99998), isTrue);
+    final spans = lines[100].spans;
+    expect(spans[0].text?.length, 998);
+    expect(JsonSearch.spanHasActiveHighlight(spans[1]), isTrue);
+    expect(JsonLineFlattener.moveWithinRow(lines, 100, start), isFalse);
+  });
+
   group('Search goto match counting & synchronization', () {
     test(
         'JsonViewer.countMatches searches string scalars and keys matching _flatten',

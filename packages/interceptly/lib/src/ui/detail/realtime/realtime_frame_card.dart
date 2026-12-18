@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:interceptly/src/model/realtime_frame.dart';
 import 'package:interceptly/src/ui/format.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
@@ -10,6 +10,7 @@ import 'realtime_payload_view.dart';
 /// Card item representing a single captured [RealtimeFrame] in the message list.
 class RealtimeFrameCard extends StatelessWidget {
   final RealtimeFrame frame;
+  final String searchQuery;
   final bool isInspected;
   final dynamic parsedJson;
   final VoidCallback onToggleInspect;
@@ -21,6 +22,7 @@ class RealtimeFrameCard extends StatelessWidget {
   const RealtimeFrameCard({
     super.key,
     required this.frame,
+    this.searchQuery = '',
     required this.isInspected,
     required this.parsedJson,
     required this.onToggleInspect,
@@ -74,8 +76,8 @@ class RealtimeFrameCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(4.0),
         border: Border.all(color: InterceptlyTheme.dividerSubtle),
       ),
-      child: Text(
-        frameTypeLabel(frame.type),
+      child: Text.rich(
+        highlightedFrameText(frameTypeLabel(frame.type), searchQuery),
         style: InterceptlyTheme.typography.labelSmallMedium.copyWith(
           color: frame.isBinary
               ? InterceptlyTheme.yellow400
@@ -296,6 +298,7 @@ class RealtimeFrameCard extends StatelessWidget {
               key: ValueKey('realtime_payload_${frame.id}'),
               frame: frame,
               isInspected: isInspected,
+              searchQuery: searchQuery,
               parsedJson: parsedJson,
               onToggleInspect: onToggleInspect,
               jsonCache: jsonCache,

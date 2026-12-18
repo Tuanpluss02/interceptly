@@ -1,22 +1,55 @@
-/// Configuration for Interceptly capture and storage behavior.
-class InterceptlySettings {
-  const InterceptlySettings({
+/// Capture options for an application. Storage thresholds are managed internally.
+sealed class InterceptlySettings {
+  const factory InterceptlySettings({
+    int maxEntries,
+    int maxBodyBytes,
+    int maxFramesPerSession,
+    bool Function(String url)? shouldCapture,
+  }) = EngineSettings;
+
+  /// Maximum number of indexed exchanges (default 5000).
+  int get maxEntries;
+
+  /// Maximum bytes per body (default 5 MiB). Non-positive means unlimited.
+  int get maxBodyBytes;
+
+  /// Maximum retained frames per connection (default 1000).
+  int get maxFramesPerSession;
+
+  /// Synchronous filter applied before capturing a URL.
+  bool Function(String url)? get shouldCapture;
+
+  /// Returns a copy retaining unspecified options.
+  InterceptlySettings copyWith({
+    int? maxEntries,
+    int? maxBodyBytes,
+    int? maxFramesPerSession,
+    bool Function(String url)? shouldCapture,
+  });
+}
+
+/// The only implementation of the sealed public configuration.
+extension StoragePolicy on InterceptlySettings {
+  EngineSettings get policy => this as EngineSettings;
+}
+
+/// Internal overrides for isolated storage and queue tests.
+final class EngineSettings implements InterceptlySettings {
+  const EngineSettings({
     this.bodyOffloadThreshold = 50 * 1024,
     this.realtimeBodyOffloadThreshold = 32 * 1024,
     this.previewTruncationBytes = 16 * 1024,
     this.maxBodyBytes = 5 * 1024 * 1024,
-    this.maxUiPreviewBytes = 2 * 1024 * 1024,
+    int? maxUiPreviewBytes,
     this.maxQueuedEvents = 500,
     this.maxEntries = 5000,
     this.maxFramesPerSession = 1000,
     this.maxTotalRealtimeFrames = 5000,
-    this.urlDecodeEnabled = true,
     this.pendingTimeout = const Duration(seconds: 45),
     this.shouldCapture,
     this.persistToDisk = true,
-    this.enableRealtime,
-    this.allowInRelease = false,
-  })  : assert(maxEntries > 0, 'maxEntries must be greater than 0'),
+  })  : _previewOverride = maxUiPreviewBytes,
+        assert(maxEntries > 0, 'maxEntries must be greater than 0'),
         assert(maxQueuedEvents > 0, 'maxQueuedEvents must be greater than 0'),
         assert(
           maxFramesPerSession > 0,
@@ -39,7 +72,7 @@ class InterceptlySettings {
           'realtimeBodyOffloadThreshold must be non-negative',
         ),
         assert(
-          maxUiPreviewBytes >= 0,
+          maxUiPreviewBytes == null || maxUiPreviewBytes >= 0,
           'maxUiPreviewBytes must be non-negative',
         );
 
@@ -58,11 +91,18 @@ class InterceptlySettings {
 
   /// Hard cap: bodies larger than this are truncated before storage.
   /// Defaults to 5 MB (5 * 1024 * 1024). Values <= 0 indicate unlimited storage.
+  @override
   final int maxBodyBytes;
 
-  /// Maximum payload bytes rendered in the UI preview to avoid UI lag.
-  /// Defaults to 2 MB (2 * 1024 * 1024).
-  final int maxUiPreviewBytes;
+  final int? _previewOverride;
+  static const _previewCeiling = 10 * 1024 * 1024;
+
+  /// Bound UI memory even when capture is unlimited.
+  int get maxUiPreviewBytes =>
+      _previewOverride ??
+      (maxBodyBytes <= 0 || maxBodyBytes > _previewCeiling
+          ? _previewCeiling
+          : maxBodyBytes);
 
   /// Maximum number of pending capture events in the writer queue.
   /// When full, the oldest unprocessed item is dropped.
@@ -70,20 +110,19 @@ class InterceptlySettings {
 
   /// Maximum number of `IndexEntry` items kept in the in-memory index.
   /// When exceeded, the oldest entry is removed.
+  @override
   final int maxEntries;
 
   /// Maximum number of `RealtimeFrame` items kept in memory per realtime session.
   /// When exceeded, the oldest frame in the session is evicted.
   /// Defaults to 1000.
+  @override
   final int maxFramesPerSession;
 
   /// Global maximum number of `RealtimeFrame` items kept in memory across all sessions.
   /// When exceeded, frames from closed sessions are prioritized for eviction.
   /// Defaults to 5000.
   final int maxTotalRealtimeFrames;
-
-  /// Whether to decode URL encodings in the UI.
-  final bool urlDecodeEnabled;
 
   /// Duration after which an uncompleted pending request is marked as timed out.
   final Duration pendingTimeout;
@@ -96,6 +135,7 @@ class InterceptlySettings {
   ///
   /// Note: The predicate must be lightweight and fast to avoid adding latency
   /// to request initiation. It receives the request URL string before sanitization.
+  @override
   final bool Function(String url)? shouldCapture;
 
   /// Whether to persist offloaded request/response bodies to a temporary file on disk.
@@ -111,19 +151,8 @@ class InterceptlySettings {
   /// Equivalent to `!persistToDisk`.
   bool get memoryOnly => !persistToDisk;
 
-  /// Explicitly control whether realtime (WebSocket) inspection UI and capabilities are enabled.
-  /// When `null` (the default), realtime capability is auto-detected dynamically when
-  /// realtime adapters record traffic or open sessions.
-  final bool? enableRealtime;
-
-  /// Whether capture and overlay are permitted in release builds.
-  ///
-  /// Defaults to `false`: in release mode `Interceptly.init` returns early
-  /// without attaching the overlay or starting background workers, and the
-  /// engine starts disabled. Opt in explicitly for internal/beta builds.
-  final bool allowInRelease;
-
-  InterceptlySettings copyWith({
+  @override
+  EngineSettings copyWith({
     int? bodyOffloadThreshold,
     int? realtimeBodyOffloadThreshold,
     int? previewTruncationBytes,
@@ -133,32 +162,26 @@ class InterceptlySettings {
     int? maxEntries,
     int? maxFramesPerSession,
     int? maxTotalRealtimeFrames,
-    bool? urlDecodeEnabled,
     Duration? pendingTimeout,
     bool Function(String url)? shouldCapture,
     bool? persistToDisk,
-    bool? enableRealtime,
-    bool? allowInRelease,
   }) {
-    return InterceptlySettings(
+    return EngineSettings(
       bodyOffloadThreshold: bodyOffloadThreshold ?? this.bodyOffloadThreshold,
       realtimeBodyOffloadThreshold:
           realtimeBodyOffloadThreshold ?? this.realtimeBodyOffloadThreshold,
       previewTruncationBytes:
           previewTruncationBytes ?? this.previewTruncationBytes,
       maxBodyBytes: maxBodyBytes ?? this.maxBodyBytes,
-      maxUiPreviewBytes: maxUiPreviewBytes ?? this.maxUiPreviewBytes,
+      maxUiPreviewBytes: maxUiPreviewBytes ?? _previewOverride,
       maxQueuedEvents: maxQueuedEvents ?? this.maxQueuedEvents,
       maxEntries: maxEntries ?? this.maxEntries,
       maxFramesPerSession: maxFramesPerSession ?? this.maxFramesPerSession,
       maxTotalRealtimeFrames:
           maxTotalRealtimeFrames ?? this.maxTotalRealtimeFrames,
-      urlDecodeEnabled: urlDecodeEnabled ?? this.urlDecodeEnabled,
       pendingTimeout: pendingTimeout ?? this.pendingTimeout,
       shouldCapture: shouldCapture ?? this.shouldCapture,
       persistToDisk: persistToDisk ?? this.persistToDisk,
-      enableRealtime: enableRealtime ?? this.enableRealtime,
-      allowInRelease: allowInRelease ?? this.allowInRelease,
     );
   }
 }

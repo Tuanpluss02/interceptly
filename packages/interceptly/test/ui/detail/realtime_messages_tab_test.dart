@@ -72,10 +72,10 @@ class _MockSession extends InterceptlyScopeController {
       ValueNotifier(getRealtimeFrameCounts(sessionId));
 
   @override
-  Future<dynamic> loadRealtimePayload(RealtimeFrame frame) async {
+  Future<Object> loadRealtimePayload(RealtimeFrame frame) async {
     loadPayloadCallCount++;
     if (customLoadPayload != null) {
-      return customLoadPayload!(frame);
+      return (await customLoadPayload!(frame)) as Object;
     }
     return frame.textPayload ?? frame.binaryPayload ?? '';
   }
@@ -303,6 +303,15 @@ void main() {
       expect(find.byKey(const ValueKey('frame_card_f-1')), findsOneWidget);
       expect(find.byKey(const ValueKey('frame_card_f-2')), findsNothing);
       expect(find.byKey(const ValueKey('frame_card_f-3')), findsNothing);
+
+      final preview = find.descendant(
+        of: find.byKey(const ValueKey('frame_payload_f-1')),
+        matching: find.byType(Text),
+      );
+      final span = tester.widget<Text>(preview).textSpan! as TextSpan;
+      final hit = span.children!.whereType<TextSpan>().singleWhere(
+          (part) => part.style?.backgroundColor == JsonViewerColors.highlight);
+      expect(hit.text, 'alpha');
 
       await tester.enterText(searchField, '');
       await tester.pumpAndSettle();
@@ -750,9 +759,64 @@ void main() {
       });
     });
 
-    group('Auto-scroll & Scroll-to-bottom Behavior', () {
+    testWidgets('a disk read failure cannot resend a preview or an empty frame',
+        (tester) async {
+      final session = _MockSession()..activeCanSend = true;
+      session.customLoadPayload = (_) async => throw StateError('expired');
+      session.addFrame(RealtimeFrame.offloaded(
+          id: 'expired',
+          sessionId: 'sess_1',
+          direction: FrameDirection.outgoing,
+          type: FrameType.text,
+          payloadSizeBytes: 200,
+          shortPreview: 'partial',
+          fileOffset: 0,
+          fileLength: 200,
+          rotationCount: 0));
+      await tester
+          .pumpWidget(buildTestWidget(sessionId: 'sess_1', session: session));
+      await tester.tap(find.byKey(const ValueKey('frame_resend_expired')));
+      await tester.pumpAndSettle();
+      expect(session.sentDrafts, isEmpty);
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('disconnect disables open composer and prevents reopening',
+        (tester) async {
+      final session = _MockSession()..activeCanSend = true;
+      await tester
+          .pumpWidget(buildTestWidget(sessionId: 'sess_1', session: session));
+      final expand = find.byKey(const ValueKey('realtime_chat_expand_button'));
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byKey(const ValueKey('realtime_composer_payload_input')),
+          'draft');
+      session.activeCanSend = false;
+      session.addFrame(RealtimeFrame.text(
+          id: 'closed',
+          sessionId: 'sess_1',
+          direction: FrameDirection.incoming,
+          text: 'closed',
+          timestamp: DateTime.now()));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection closed'), findsOneWidget);
+      expect(
+          tester
+              .widget<FilledButton>(
+                  find.byKey(const ValueKey('realtime_composer_send_button')))
+              .onPressed,
+          isNull);
+      Navigator.of(tester.element(find.text('Connection closed'))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(expand).onPressed, isNull);
+      expect(session.sentDrafts, isEmpty);
+    });
+
+    group('Auto-scroll & Scroll-to-top Behavior', () {
       testWidgets(
-          'auto-scrolls to bottom when new frame arrives and user is near bottom',
+          'auto-scrolls to top when new frame arrives and user is near top',
           (tester) async {
         final session = _MockSession();
         for (var i = 0; i < 3; i++) {
@@ -790,12 +854,12 @@ void main() {
 
         expect(
             find.byKey(const ValueKey('frame_card_frame_17')), findsOneWidget);
-        expect(find.byKey(const ValueKey('realtime_jump_to_bottom')),
-            findsNothing);
+        expect(
+            find.byKey(const ValueKey('realtime_jump_to_top')), findsNothing);
       });
 
       testWidgets(
-          'shows jump to bottom button when scrolled up, and tapping it scrolls down',
+          'shows jump to top button when scrolled down, and tapping it scrolls up',
           (tester) async {
         final session = _MockSession();
         for (var i = 0; i < 20; i++) {
@@ -815,27 +879,23 @@ void main() {
             buildTestWidget(sessionId: 'sess_scroll_btn', session: session));
         await tester.pumpAndSettle();
 
-        await tester.drag(find.byType(ListView), const Offset(0, -1500));
-        await tester.pumpAndSettle();
         expect(
             find.byKey(const ValueKey('frame_card_frame_19')), findsOneWidget);
-
-        await tester.drag(find.byType(ListView), const Offset(0, 600));
+        await tester.drag(find.byType(ListView), const Offset(0, -600));
         await tester.pumpAndSettle();
+        expect(
+            find.byKey(const ValueKey('realtime_jump_to_top')), findsOneWidget);
 
-        expect(find.byKey(const ValueKey('realtime_jump_to_bottom')),
-            findsOneWidget);
-
-        await tester.tap(find.byKey(const ValueKey('realtime_jump_to_bottom')));
+        await tester.tap(find.byKey(const ValueKey('realtime_jump_to_top')));
         await tester.pumpAndSettle();
 
         expect(
             find.byKey(const ValueKey('frame_card_frame_19')), findsOneWidget);
-        expect(find.byKey(const ValueKey('realtime_jump_to_bottom')),
-            findsNothing);
+        expect(
+            find.byKey(const ValueKey('realtime_jump_to_top')), findsNothing);
       });
 
-      testWidgets('sending message automatically scrolls to bottom',
+      testWidgets('sending message automatically scrolls to top',
           (tester) async {
         final session = _MockSession();
         session.activeCanSend = true;
@@ -856,13 +916,10 @@ void main() {
             buildTestWidget(sessionId: 'sess_send_scroll', session: session));
         await tester.pumpAndSettle();
 
-        await tester.drag(find.byType(ListView), const Offset(0, -1500));
+        await tester.drag(find.byType(ListView), const Offset(0, -600));
         await tester.pumpAndSettle();
-
-        await tester.drag(find.byType(ListView), const Offset(0, 600));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('realtime_jump_to_bottom')),
-            findsOneWidget);
+        expect(
+            find.byKey(const ValueKey('realtime_jump_to_top')), findsOneWidget);
 
         await tester.enterText(
             find.byKey(const ValueKey('realtime_chat_input')),
@@ -872,8 +929,8 @@ void main() {
             .tap(find.byKey(const ValueKey('realtime_chat_send_button')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('realtime_jump_to_bottom')),
-            findsNothing);
+        expect(
+            find.byKey(const ValueKey('realtime_jump_to_top')), findsNothing);
       });
     });
 

@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:interceptly/src/model/body_location.dart';
 import 'package:interceptly/src/model/realtime_frame.dart';
@@ -8,6 +9,7 @@ import 'package:interceptly/src/model/realtime_protocol_type.dart';
 import 'package:interceptly/src/ui/interceptly_theme.dart';
 import 'package:interceptly/src/ui/widgets/toast_notification.dart';
 
+import '../../engine/realtime_store.dart' show PayloadFailure;
 import '../scope/interceptly_scope.dart';
 import 'realtime/bounded_lru_cache.dart';
 import 'realtime/realtime_chat_bar.dart';
@@ -44,8 +46,12 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
   String _searchQuery = '';
   FrameDirection? _directionFilter;
   FrameType? _typeFilter;
-  bool _showJumpToBottom = false;
-  int _previousFrameCount = 0;
+  bool _showJumpToTop = false;
+  bool _sending = false;
+  String? _anchorId;
+  String? _latestId;
+  bool get _canSend =>
+      !_sending && _scope.canSendRealtimeMessage(widget.sessionId);
   late InterceptlyScopeController _scope;
   bool _initialized = false;
 
@@ -62,7 +68,8 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
       _initialized = true;
       _scope = InterceptlyScope.read(context);
       _scope.addListener(_onScopeChanged);
-      _previousFrameCount = _scope.getRealtimeFrames(widget.sessionId).length;
+      _anchorId = null;
+      _latestId = _scope.getRealtimeFrames(widget.sessionId).lastOrNull?.id;
     }
   }
 
@@ -70,7 +77,18 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
   void didUpdateWidget(covariant RealtimeMessagesTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.sessionId != oldWidget.sessionId) {
-      _previousFrameCount = _scope.getRealtimeFrames(widget.sessionId).length;
+      _searchDebounceTimer?.cancel();
+      _parsedJsonCache.clear();
+      _inspectedFrameIds.clear();
+      _searchController.clear();
+      _chatController.clear();
+      _eventController.clear();
+      _searchQuery = '';
+      _typeFilter = null;
+      _directionFilter = null;
+      _showJumpToTop = false;
+      _anchorId = null;
+      _latestId = _scope.getRealtimeFrames(widget.sessionId).lastOrNull?.id;
     }
   }
 
@@ -91,48 +109,37 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    final isNearBottom = _isNearBottom();
-    final shouldShow = !isNearBottom;
-    if (shouldShow != _showJumpToBottom) {
+    final away = _scrollController.offset > 0;
+    final show = _scrollController.offset > 120;
+    if (away && _anchorId == null) _anchorId = _latestId;
+    if (show != _showJumpToTop || (!away && _anchorId != null)) {
       setState(() {
-        _showJumpToBottom = shouldShow;
+        _showJumpToTop = show;
+        if (!away) _anchorId = null;
       });
     }
   }
 
-  bool _isNearBottom([double threshold = 120.0]) {
-    if (!_scrollController.hasClients) return true;
-    final max = _scrollController.position.maxScrollExtent;
-    final current = _scrollController.offset;
-    return (max - current) <= threshold;
-  }
-
-  void _scrollToBottom({bool animate = true}) {
+  void _scrollToTop() {
+    setState(() => _anchorId = null);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
-      final max = _scrollController.position.maxScrollExtent;
-      if (animate) {
-        _scrollController.animateTo(
-          max,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      } else {
-        _scrollController.jumpTo(max);
-      }
+      _scrollController.animateTo(0,
+          duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
     });
   }
 
   void _onScopeChanged() {
     if (!mounted) return;
     final frames = _scope.getRealtimeFrames(widget.sessionId);
-    final wasNearBottom = _isNearBottom();
-    final hasNewFrames = frames.length > _previousFrameCount;
-    _previousFrameCount = frames.length;
-    setState(() {});
-    if (hasNewFrames && wasNearBottom) {
-      _scrollToBottom(animate: true);
+    _latestId = frames.lastOrNull?.id;
+    if (_inspectedFrameIds.isNotEmpty) {
+      _inspectedFrameIds.retainAll(frames.map((f) => f.id));
     }
+    if (_anchorId != null && !frames.any((f) => f.id == _anchorId)) {
+      _anchorId = frames.lastOrNull?.id;
+    }
+    setState(() {});
   }
 
   void _toggleInspect(String frameId) {
@@ -145,25 +152,36 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
     });
   }
 
-  Future<String> _resolvePayloadText(RealtimeFrame frame) async {
-    if (frame.location == BodyLocation.file) {
-      try {
-        final payload = await _scope.loadRealtimePayload(frame);
-        if (payload is Uint8List) {
-          final decoded = tryDecodeBinaryToText(payload);
-          if (decoded != null) return decoded;
-          return formatBinaryPreview(payload);
-        }
-        return payload?.toString() ?? frame.shortPreview;
-      } catch (_) {
-        return frame.shortPreview;
+  Future<Object?> _read(RealtimeFrame frame) async {
+    try {
+      final value = await _scope.loadRealtimePayload(frame);
+      if (!mounted || frame.sessionId != widget.sessionId) return null;
+      if (value is PayloadFailure) {
+        ToastNotification.show(value.message, contextHint: context);
+        return null;
       }
+      final length = value is Uint8List
+          ? value.length
+          : value is String
+              ? utf8ByteLength(value)
+              : 0;
+      if (length == frame.payloadSizeBytes &&
+          (value is String || value is Uint8List)) {
+        return value;
+      }
+    } catch (_) {
+      if (!mounted) return null;
     }
-    return getFramePayloadString(frame);
+    ToastNotification.show('Full payload unavailable', contextHint: context);
+    return null;
   }
 
   Future<void> _copyPayload(RealtimeFrame frame) async {
-    final text = await _resolvePayloadText(frame);
+    final value = await _read(frame);
+    if (!mounted || value == null) return;
+    final text = value is Uint8List
+        ? tryDecodeBinaryToText(value) ?? base64Encode(value)
+        : value as String;
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
       ToastNotification.show('Payload copied to clipboard',
@@ -172,99 +190,101 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
   }
 
   Future<void> _onEditFrame(RealtimeFrame frame) async {
-    final text = await _resolvePayloadText(frame);
-    if (!mounted) return;
-    _chatController.text = text;
-    if (frame.eventName != null) {
-      _eventController.text = frame.eventName!;
+    final original = _chatController.text;
+    final value = await _read(frame);
+    if (!mounted ||
+        !_canSend ||
+        value == null ||
+        original != _chatController.text) {
+      return;
     }
-  }
-
-  Future<dynamic> _resolveRawPayload(RealtimeFrame frame) async {
-    if (frame.location == BodyLocation.file) {
-      try {
-        final payload = await _scope.loadRealtimePayload(frame);
-        if (payload != null &&
-            (payload is! String ||
-                (!payload.startsWith('[Payload expired') &&
-                    !payload.startsWith('[Payload unavailable')))) {
-          return payload;
-        }
-      } catch (_) {}
-    }
-    if (frame.type == FrameType.binary) {
-      return frame.binaryPayload ?? Uint8List(0);
-    }
-    return frame.textPayload ?? frame.shortPreview;
-  }
-
-  Future<void> _onResendFrame(RealtimeFrame frame) async {
-    final canSend = _scope.canSendRealtimeMessage(widget.sessionId);
-    if (!canSend) {
-      ToastNotification.show('Cannot send: connection is closed',
+    final text =
+        value is Uint8List ? tryDecodeBinaryToText(value) : value as String;
+    if (text == null) {
+      ToastNotification.show('Binary payload cannot be edited as text',
           contextHint: context);
       return;
     }
+    _chatController.text = text;
+    _eventController.text = frame.eventName ?? '';
+  }
 
-    final payload = await _resolveRawPayload(frame);
-    final draft = RealtimeMessageDraft(
-      event: frame.eventName,
-      payload: payload,
-    );
-
+  Future<void> _send(Future<RealtimeMessageDraft?> Function() prepare,
+      {bool clear = false, bool fromSheet = false}) async {
+    if (!_canSend) {
+      if (fromSheet) throw StateError('Connection closed');
+      return;
+    }
+    final sessionId = widget.sessionId;
+    final original = _chatController.text;
+    setState(() => _sending = true);
     try {
-      await _scope.sendRealtimeMessage(widget.sessionId, draft);
-    } catch (e) {
-      if (mounted) {
-        ToastNotification.show('Failed to resend message: $e',
-            contextHint: context);
+      final draft = await prepare();
+      if (!mounted || draft == null || sessionId != widget.sessionId) return;
+      if (!_scope.canSendRealtimeMessage(sessionId)) {
+        throw StateError('Connection closed');
       }
+      await _scope.sendRealtimeMessage(sessionId, draft);
+      if (!mounted || sessionId != widget.sessionId) return;
+      if (clear && _chatController.text == original) _chatController.clear();
+      _scrollToTop();
+    } catch (_) {
+      if (fromSheet) rethrow;
+      if (mounted) {
+        ToastNotification.show('Failed to send message', contextHint: context);
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
   }
+
+  Future<void> _onResendFrame(RealtimeFrame frame) => _send(() async {
+        final payload = await _read(frame);
+        return payload == null
+            ? null
+            : RealtimeMessageDraft(event: frame.eventName, payload: payload);
+      });
 
   Future<void> _sendMessage() async {
     final payload = _chatController.text;
     if (payload.trim().isEmpty) return;
-    final protocol = _scope.getRealtimeProtocol(widget.sessionId) ??
-        RealtimeProtocolType.webSocket;
-    final isSocketIo = protocol == RealtimeProtocolType.socketIo;
-    final event = isSocketIo ? _eventController.text.trim() : null;
-
-    final draft = RealtimeMessageDraft(
-      event: event?.isEmpty ?? true ? null : event,
-      payload: payload,
-    );
-
-    try {
-      await _scope.sendRealtimeMessage(widget.sessionId, draft);
-      _chatController.clear();
-      _scrollToBottom(animate: true);
-    } catch (e) {
-      if (mounted) {
-        ToastNotification.show('Failed to send message: $e',
-            contextHint: context);
-      }
-    }
+    final event = _scope.getRealtimeProtocol(widget.sessionId) ==
+            RealtimeProtocolType.socketIo
+        ? _eventController.text.trim()
+        : '';
+    await _send(
+        () async => RealtimeMessageDraft(
+            event: event.isEmpty ? null : event, payload: payload),
+        clear: true);
   }
 
   void _onExpandComposer() {
-    final protocol = _scope.getRealtimeProtocol(widget.sessionId) ??
-        RealtimeProtocolType.webSocket;
-
+    if (!_canSend) return;
+    final sessionId = widget.sessionId;
+    final protocol =
+        _scope.getRealtimeProtocol(sessionId) ?? RealtimeProtocolType.webSocket;
+    final event = _eventController.text;
+    final payload = _chatController.text;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => RealtimeMessageComposerSheet(
-        protocolType: protocol,
-        initialEvent: _eventController.text,
-        initialPayload: _chatController.text,
-        onSend: (draft) async {
-          if (draft.payload.toString().trim().isEmpty) return;
-          await _scope.sendRealtimeMessage(widget.sessionId, draft);
-          _chatController.clear();
-        },
-      ),
+      builder: (ctx) => ListenableBuilder(
+          listenable: _scope,
+          builder: (_, __) => RealtimeMessageComposerSheet(
+                protocolType: protocol,
+                connected: mounted &&
+                    sessionId == widget.sessionId &&
+                    _scope.canSendRealtimeMessage(sessionId),
+                initialEvent: event,
+                initialPayload: payload,
+                onSend: (draft) {
+                  if (!mounted || widget.sessionId != sessionId) {
+                    throw StateError('Session changed');
+                  }
+                  return _send(() async => draft, clear: true, fromSheet: true);
+                },
+              )),
     );
   }
 
@@ -272,6 +292,11 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
   Widget build(BuildContext context) {
     final allFrames = _scope.getRealtimeFrames(widget.sessionId);
 
+    // Keep the newest visible page fixed while reading history, even when the ring wraps.
+    final anchor = _anchorId == null
+        ? -1
+        : allFrames.lastIndexWhere((f) => f.id == _anchorId);
+    final visible = anchor < 0 ? allFrames : allFrames.sublist(0, anchor + 1);
     final Widget body;
 
     if (allFrames.isEmpty) {
@@ -290,7 +315,7 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
       final bool hasFilter =
           _directionFilter != null || _typeFilter != null || query.isNotEmpty;
       final List<RealtimeFrame> filteredFrames = hasFilter
-          ? allFrames.where((frame) {
+          ? visible.where((frame) {
               if (_directionFilter != null &&
                   frame.direction != _directionFilter) {
                 return false;
@@ -307,7 +332,7 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
               }
               return true;
             }).toList()
-          : allFrames;
+          : visible;
 
       body = Expanded(
         child: Column(
@@ -323,6 +348,7 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
                     Timer(const Duration(milliseconds: 180), () {
                   if (mounted) {
                     setState(() {
+                      _anchorId = null;
                       _searchQuery = val;
                     });
                   }
@@ -332,12 +358,18 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
                 _searchDebounceTimer?.cancel();
                 _searchController.clear();
                 setState(() {
+                  _anchorId = null;
                   _searchQuery = '';
                 });
               },
-              onDirectionFilterChanged: (dir) =>
-                  setState(() => _directionFilter = dir),
-              onTypeFilterChanged: (t) => setState(() => _typeFilter = t),
+              onDirectionFilterChanged: (dir) => setState(() {
+                _anchorId = null;
+                _directionFilter = dir;
+              }),
+              onTypeFilterChanged: (t) => setState(() {
+                _anchorId = null;
+                _typeFilter = t;
+              }),
             ),
             Expanded(
               child: filteredFrames.isEmpty
@@ -369,38 +401,44 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
                               horizontal: 16.0, vertical: 12.0),
                           itemCount: filteredFrames.length,
                           itemBuilder: (context, index) {
-                            final frame = filteredFrames[index];
+                            final frame = filteredFrames[
+                                filteredFrames.length - 1 - index];
                             final isInspected =
                                 _inspectedFrameIds.contains(frame.id);
                             final parsedJson = isInspected &&
-                                    frame.location == BodyLocation.memory
+                                    frame.location == BodyLocation.memory &&
+                                    frame.payloadSizeBytes <= 50 * 1024
                                 ? tryParseJsonPayload(frame, _parsedJsonCache)
                                 : null;
                             return RealtimeFrameCard(
+                              searchQuery: query,
+                              key: ValueKey(frame.id),
                               frame: frame,
                               isInspected: isInspected,
                               parsedJson: parsedJson,
                               onToggleInspect: () => _toggleInspect(frame.id),
                               onCopy: () => _copyPayload(frame),
-                              onEdit: () => _onEditFrame(frame),
-                              onResend: () => _onResendFrame(frame),
+                              onEdit:
+                                  _canSend ? () => _onEditFrame(frame) : null,
+                              onResend:
+                                  _canSend ? () => _onResendFrame(frame) : null,
                               jsonCache: _parsedJsonCache,
                             );
                           },
                         ),
-                        if (_showJumpToBottom)
+                        if (_showJumpToTop)
                           Positioned(
                             right: 16,
                             bottom: 12,
                             child: Material(
-                              key: const ValueKey('realtime_jump_to_bottom'),
+                              key: const ValueKey('realtime_jump_to_top'),
                               color: InterceptlyTheme.surfaceContainer,
                               shape: const CircleBorder(),
                               elevation: 4,
                               shadowColor: Colors.black26,
                               child: InkWell(
                                 customBorder: const CircleBorder(),
-                                onTap: () => _scrollToBottom(animate: true),
+                                onTap: _scrollToTop,
                                 child: Container(
                                   width: 36,
                                   height: 36,
@@ -411,7 +449,7 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
                                     ),
                                   ),
                                   child: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
+                                    Icons.keyboard_arrow_up_rounded,
                                     size: 22,
                                     color: InterceptlyTheme.indigo400,
                                   ),
@@ -432,6 +470,7 @@ class _RealtimeMessagesTabState extends State<RealtimeMessagesTab> {
         body,
         RealtimeChatBar(
           sessionId: widget.sessionId,
+          sending: _sending,
           textController: _chatController,
           eventController: _eventController,
           onSend: _sendMessage,

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 import '../../engine/interceptly_engine.dart';
 import '../search/master_search_controller.dart';
@@ -29,9 +29,6 @@ class InterceptlyScopeController extends ChangeNotifier {
   })  : engine = engine ?? InterceptlyEngine.instance,
         _preferences = preferences ?? InterceptlyPreferences.shared,
         _ownsPreferences = preferences != null {
-    if (preferences == null) {
-      _preferences.setUrlDecodeEnabled(this.engine.settings.urlDecodeEnabled);
-    }
     this.engine.addListener(_onEngineUpdated);
     _search.addListener(_onSearchUpdated);
     _grouping.addListener(_onGroupingUpdated);
@@ -204,6 +201,7 @@ class InterceptlyScopeController extends ChangeNotifier {
   /// A 250ms trailing timer ensures only the final query triggers a search.
   /// The timer is cancelled by [cancelMasterSearchDebounced] and on dispose.
   Timer? _masterSearchDebounce;
+  bool get isSearchPending => _masterSearchDebounce?.isActive ?? false;
   Completer<void>? _masterSearchCompleter;
 
   Future<void> startMasterSearchDebounced(String query,
@@ -232,6 +230,11 @@ class InterceptlyScopeController extends ChangeNotifier {
 
   /// Cancels any pending debounced search and the active search.
   void cancelMasterSearchDebounced() {
+    _cancelPendingSearch();
+    cancelMasterSearch();
+  }
+
+  void _cancelPendingSearch() {
     _masterSearchDebounce?.cancel();
     _masterSearchDebounce = null;
     if (_masterSearchCompleter != null &&
@@ -239,7 +242,6 @@ class InterceptlyScopeController extends ChangeNotifier {
       _masterSearchCompleter!.complete();
       _masterSearchCompleter = null;
     }
-    cancelMasterSearch();
   }
 
   void setNetworkSimulation(NetworkSimulationProfile profile) =>
@@ -250,6 +252,7 @@ class InterceptlyScopeController extends ChangeNotifier {
   Future<void> clear() async {
     _lastReconciledEntriesVersion = -1;
     _filter = RequestFilter();
+    _cancelPendingSearch();
     _search.reset();
     _invalidateGroupedCache();
     await engine.clear();
@@ -259,6 +262,7 @@ class InterceptlyScopeController extends ChangeNotifier {
   Future<void> clearRest() async {
     _lastReconciledEntriesVersion = -1;
     _filter = RequestFilter();
+    _cancelPendingSearch();
     _search.reset();
     _invalidateGroupedCache();
     await engine.clearRest();
@@ -294,7 +298,14 @@ class InterceptlyScopeController extends ChangeNotifier {
   ) =>
       engine.sendRealtimeMessage(sessionId, draft);
 
-  Future<dynamic> loadRealtimePayload(RealtimeFrame frame) =>
+  Future<Object> loadRealtimePreview(RealtimeFrame frame) {
+    final limit = settings.policy.maxUiPreviewBytes;
+    return limit > 0 && frame.payloadSizeBytes > limit
+        ? engine.loadRealtimePreview(frame, limit)
+        : loadRealtimePayload(frame);
+  }
+
+  Future<Object> loadRealtimePayload(RealtimeFrame frame) =>
       engine.loadRealtimePayload(frame);
 
   void _onEngineUpdated() {
@@ -308,12 +319,16 @@ class InterceptlyScopeController extends ChangeNotifier {
         final changed = engine.recentChangedEntries;
         if (changed.isNotEmpty) {
           for (final e in changed) {
-            _search.updateOrAddEntry(e);
+            _search.updateOrAddEntry(e,
+                filePath: engine.tempFilePath,
+                rotation: () => engine.fileRotationCount);
           }
         } else {
           for (final e in engine.entries) {
             if (e is IndexEntry) {
-              _search.updateOrAddEntry(e);
+              _search.updateOrAddEntry(e,
+                  filePath: engine.tempFilePath,
+                  rotation: () => engine.fileRotationCount);
             }
           }
         }
@@ -357,13 +372,7 @@ class InterceptlyScopeController extends ChangeNotifier {
   void dispose() {
     if (_isDisposed) return;
     _isDisposed = true;
-    _masterSearchDebounce?.cancel();
-    _masterSearchDebounce = null;
-    if (_masterSearchCompleter != null &&
-        !_masterSearchCompleter!.isCompleted) {
-      _masterSearchCompleter!.complete();
-      _masterSearchCompleter = null;
-    }
+    _cancelPendingSearch();
     entriesVersionListenable.dispose();
     filterVersionListenable.dispose();
     engine.removeListener(_onEngineUpdated);

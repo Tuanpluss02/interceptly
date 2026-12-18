@@ -8,6 +8,132 @@ import 'package:interceptly/src/ui/widgets/json_viewer/json_search.dart';
 void main() {
   const baseStyle = TextStyle(fontSize: 12, height: 1.5);
 
+  List<JsonLine> searchRows(
+          Object data, String q, int active) =>
+      JsonLineFlattener(
+              expansion: JsonExpansionState(),
+              activeGlobalIndex: active,
+              matchCounts:
+                  JsonLineFlattener.countLinesAndMatches(data, q).matchCounts,
+              lineCountMemo: null,
+              baseTextStyle: baseStyle)
+          .flatten(data, query: q);
+
+  test('search and node lookup distinguish literal path syntax', () {
+    final data = {
+      'a.b': 'hit',
+      'a': {'b': 'miss'},
+      'c': 'hit',
+      'd': 'hit',
+      'a%2Eb': 'miss'
+    };
+    final counts =
+        JsonLineFlattener.countLinesAndMatches(data, 'hit').matchCounts;
+    expect(counts[r'$'], 3);
+    expect(counts[r'$.a'], isNull);
+    expect(JsonLineFlattener.locateNode(data, r'$.a%2Eb', escaped: true)?.value,
+        'hit');
+    expect(JsonLineFlattener.locateNode(data, r'$.a.b', escaped: true)?.value,
+        'miss');
+    expect(
+        searchRows(data, 'hit', 2)
+            .singleWhere((l) => l.hasActiveMatch)
+            .spans
+            .first
+            .text,
+        '"d"');
+  });
+
+  test('cross-chunk hits highlight both fragments and advance only once', () {
+    final data = {'a': '${'x' * 999}ABC${'z' * 1010}', 'b': 'ABC'};
+    final first = searchRows(data, 'abc', 0);
+    final fragments = first
+        .where((l) => l.hasActiveMatch)
+        .expand((l) => l.spans)
+        .where(JsonSearch.spanHasActiveHighlight)
+        .map((span) => span.text);
+    expect(fragments, ['A', 'BC']);
+    final next = searchRows(data, 'abc', 1);
+    expect(next.singleWhere((l) => l.hasActiveMatch).spans.first.text, '"b"');
+  });
+
+  test('chunking preserves emoji and folded line counts', () {
+    final data = {
+      'a': {'text': '${'x' * 999}😀${'z' * 1010}\none\ntwo'},
+      'b': 42
+    };
+    final rows = searchRows(data, '😀', 0);
+    expect(
+        rows
+            .singleWhere((l) => l.hasActiveMatch)
+            .spans
+            .where(JsonSearch.spanHasActiveHighlight)
+            .single
+            .text,
+        '😀');
+    expect(JsonLineFlattener.countExpandedLines(data), rows.length);
+    expect(JsonLineFlattener.countLinesAndMatches(data, '😀').lineCount,
+        rows.length);
+  });
+
+  test('large layout preserves styles, widths and line numbers on demand', () {
+    final data = <String, Object?>{
+      'a': 1,
+      'b': false,
+      'c': 'hello',
+      'd': null,
+      'e': [],
+      'f': {},
+      'g': [1, 2],
+      'h': {'a': true}
+    };
+    List<JsonLine> render(bool large) => JsonLineFlattener(
+          expansion: JsonExpansionState()
+            ..forceCollapse = large
+            ..setExplicitState(r'$.g', false)
+            ..setExplicitState(r'$.h', false),
+          activeGlobalIndex: null,
+          matchCounts: null,
+          lineCountMemo: null,
+          baseTextStyle: baseStyle,
+        ).flatten(data);
+    final reference = render(false);
+    final actual = render(true);
+    expect(actual.length, reference.length);
+    for (var i = 0; i < actual.length; i++) {
+      expect(actual[i].spans, reference[i].spans);
+      expect(actual[i].approximateLength, reference[i].approximateLength);
+      expect(actual[i].realLineNumber, reference[i].realLineNumber);
+      expect(actual[i].collapsible?.path, reference[i].collapsible?.path);
+    }
+  });
+
+  test('large search stores only hit paths and moves the active branch',
+      () async {
+    final data = List.generate(20000,
+        (i) => {'id': i, 'value': i == 1 || i == 19999 ? 'needle' : 'other'});
+    expect(JsonLineFlattener.estimateLines(data),
+        greaterThan(JsonLineFlattener.isolateThreshold));
+    Future<JsonLayout> search(int active, Map<String, int>? cached) =>
+        JsonLineFlattener.layoutAsync(
+            data: data,
+            expansion: JsonExpansionState()..forceCollapse = true,
+            baseTextStyle: baseStyle,
+            query: 'needle',
+            matchOffset: 7,
+            activeGlobalIndex: active,
+            matchCounts: cached);
+    final first = await search(7, null);
+    expect(first.matchCounts, hasLength(5));
+    expect(first.autoExpanded, {r'$[1]'});
+    final last = await search(8, first.matchCounts);
+    expect(last.autoExpanded, {r'$[19999]'});
+    expect(last.lines.last.realLineNumber, 80002);
+    expect(
+        last.lines.singleWhere((l) => l.hasActiveMatch).realLineNumber, 80000);
+    expect(last.lines[2].collapsible?.isExpanded, isFalse);
+  });
+
   group('JsonLineFlattener.countExpandedLines', () {
     test('scalars return 1', () {
       expect(JsonLineFlattener.countExpandedLines('hello'), 1);

@@ -2,6 +2,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,7 +88,7 @@ void main() {
     test('recordPending times out with TimeoutException', () {
       fakeAsync((async) {
         final session = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 2),
           ),
         );

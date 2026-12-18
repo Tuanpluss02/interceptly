@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:interceptly/src/ui/material_compat.dart';
 
 import '../../model/request_summary.dart';
 import '../detail/realtime_detail_page.dart';
@@ -98,6 +98,9 @@ class _RealtimeListTabState extends State<RealtimeListTab> {
     final scope = InterceptlyScope.of(context);
 
     final entries = scope.realtimeEntries;
+    if (_displayUrlCache.length > entries.length) {
+      _displayUrlCache.removeWhere((id, _) => scope.byId(id) == null);
+    }
 
     if (entries.isEmpty) {
       return const Center(

@@ -5,6 +5,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -96,12 +98,15 @@ void main() {
   });
 
   group('Milestone 2: Settings and Decoupling Constants', () {
-    test(
-        'InterceptlySettings defaults decouple storage limit from UI preview limit',
-        () {
-      const settings = InterceptlySettings();
+    test('Preview follows capture up to 10 MiB, including after copyWith', () {
+      const settings = EngineSettings();
       expect(settings.maxBodyBytes, equals(5 * 1024 * 1024));
-      expect(settings.maxUiPreviewBytes, equals(2 * 1024 * 1024));
+      expect(settings.maxUiPreviewBytes, settings.maxBodyBytes);
+      expect(settings.copyWith(maxBodyBytes: 128).maxUiPreviewBytes, 128);
+      for (final cap in [-1, 0, 12 * 1024 * 1024]) {
+        expect(settings.copyWith(maxBodyBytes: cap).maxUiPreviewBytes,
+            10 * 1024 * 1024);
+      }
 
       final updated = settings.copyWith(
         maxBodyBytes: 0,

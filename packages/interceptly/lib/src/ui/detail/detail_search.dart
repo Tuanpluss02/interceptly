@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_viewer.dart';
 
@@ -14,6 +15,42 @@ class DetailMatch {
   final int tabIndex;
   final DetailSection section;
 }
+
+/// One entry per section, even for a query with millions of occurrences.
+class _SectionMatches extends ListBase<DetailMatch> {
+  final _sections = <({int start, DetailMatch match})>[];
+  int _total = 0;
+  void append(int count, DetailMatch match) {
+    if (count <= 0) return;
+    _sections.add((start: _total, match: match));
+    _total += count;
+  }
+
+  @override
+  int get length => _total;
+  @override
+  set length(int value) => throw UnsupportedError('Read-only results');
+  @override
+  void operator []=(int index, DetailMatch value) =>
+      throw UnsupportedError('Read-only results');
+  @override
+  DetailMatch operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    return _sections.lastWhere((s) => s.start <= index).match;
+  }
+
+  int offset(DetailSection section) {
+    for (final s in _sections) {
+      if (s.match.section == section) return s.start;
+    }
+    return -1;
+  }
+}
+
+int sectionOffset(List<DetailMatch> matches, DetailSection section) =>
+    matches is _SectionMatches
+        ? matches.offset(section)
+        : matches.indexWhere((m) => m.section == section);
 
 enum DetailSection {
   overviewUrl,
@@ -183,12 +220,10 @@ List<DetailMatch> _computeMatchesInternal({
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return const [];
 
-  final matches = <DetailMatch>[];
+  final matches = _SectionMatches();
 
   void addMatches(int count, int tabIndex, DetailSection section) {
-    for (var i = 0; i < count; i++) {
-      matches.add(DetailMatch(tabIndex: tabIndex, section: section));
-    }
+    matches.append(count, DetailMatch(tabIndex: tabIndex, section: section));
   }
 
   addMatches(
@@ -355,11 +390,11 @@ List<String> bodyTruncationNotices(BodyTruncation truncation) {
             'exports and replay still carry the full body.'
       ],
     TruncationStage.storage => [
-        'Stored only the first $retained of $original (maxBodyBytes). The rest '
+        'Stored only the first $retained of $original (maxBodyBytes or storage limit). The rest '
             'was discarded before it could be saved.'
       ],
     TruncationStage.storageAndPreview => [
-        'Body exceeded maxBodyBytes, so only $retained of $original survived — '
+        'Body exceeded maxBodyBytes or available storage, so only $retained of $original survived — '
             'and this view shows less than that. The discarded part is '
             'unrecoverable.'
       ],

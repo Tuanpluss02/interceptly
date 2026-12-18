@@ -33,6 +33,40 @@ class JsonLineFlattener {
     required this.baseTextStyle,
   });
 
+  /// A move between two complete hits on one row cannot change expansion
+  /// or scroll geometry. Boundary-spanning hits still need both rows updated.
+  static bool moveWithinRow(List<JsonLine> lines, int row, int next) {
+    final line = lines[row];
+    if (line is! _SearchLine || !line.hasActiveMatch) return false;
+    final old = line.active;
+    final firstComplete = line.initial + (line.first < line.start ? 1 : 0);
+    if (old == null ||
+        old < firstComplete ||
+        old >= line.completeEnd ||
+        next < firstComplete ||
+        next >= line.completeEnd) {
+      return false;
+    }
+    lines[row] = _SearchLine(
+      indentLevel: line.indentLevel,
+      realLineNumber: line.realLineNumber,
+      hasActiveMatch: true,
+      keys: line.keys,
+      comma: line.comma,
+      text: line.text,
+      lower: line.lower,
+      query: line.query,
+      color: line.color,
+      start: line.start,
+      end: line.end,
+      first: line.first,
+      initial: line.initial,
+      active: next,
+      completeEnd: line.completeEnd,
+    );
+    return true;
+  }
+
   /// Flattens [data] into visual [JsonLine]s.
   List<JsonLine> flatten(
     dynamic data, {
@@ -86,10 +120,9 @@ class JsonLineFlattener {
 
   /// Finds the single node whose generated path equals [path] inside [data].
   ///
-  /// Paths are not escaped, so a map key containing `.` or `[` can make two
-  /// nodes share a path. Returns `null` when no node or more than one node
-  /// produces [path], since such a node cannot be addressed on its own.
-  static JsonNodeLocation? locateNode(dynamic data, String path) {
+  /// Viewer-generated paths escape keys. Legacy callers may still supply raw paths.
+  static JsonNodeLocation? locateNode(dynamic data, String path,
+      {bool escaped = false}) {
     if (!path.startsWith(r'$')) return null;
     final matches = <JsonNodeLocation>[];
     _collectMatches(
@@ -99,6 +132,7 @@ class JsonLineFlattener {
       isLast: true,
       target: path,
       matches: matches,
+      escaped: escaped,
     );
     return matches.length == 1 ? matches.single : null;
   }
@@ -112,6 +146,7 @@ class JsonLineFlattener {
     required bool isLast,
     required String target,
     required List<JsonNodeLocation> matches,
+    required bool escaped,
   }) {
     if (matches.length > 1) return;
     if (nodePath.length == target.length) {
@@ -134,6 +169,7 @@ class JsonLineFlattener {
         isLast: index == node.length - 1,
         target: target,
         matches: matches,
+        escaped: escaped,
       );
       return;
     }
@@ -143,14 +179,16 @@ class JsonLineFlattener {
       var index = 0;
       for (final entry in node.entries) {
         final childKey = entry.key.toString();
-        if (target.startsWith(childKey, start + 1)) {
+        final segment = escaped ? JsonSearch.pathKey(childKey) : childKey;
+        if (target.startsWith(segment, start + 1)) {
           _collectMatches(
             node: entry.value,
-            nodePath: target.substring(0, start + 1 + childKey.length),
+            nodePath: target.substring(0, start + 1 + segment.length),
             key: childKey,
             isLast: index == lastIndex,
             target: target,
             matches: matches,
+            escaped: escaped,
           );
         }
         index++;
@@ -165,76 +203,80 @@ class JsonLineFlattener {
     String? lowerQuery, [
     Expando<int>? lineMemo,
   ]) {
+    if (lowerQuery == null || lowerQuery.isEmpty) {
+      return (
+        lineCount: countExpandedLines(value, lineMemo),
+        matchCounts: <String, int>{}
+      );
+    }
     final matchCounts = <String, int>{};
-    final hasQuery = lowerQuery != null && lowerQuery.isNotEmpty;
 
     int walk(dynamic val, String path) {
-      if (val == null || val is bool || val is num || val is String) {
-        if (hasQuery) {
-          final str = val == null
-              ? 'null'
-              : val is String
-                  ? '"$val"'
-                  : val.toString();
-          final matches = JsonSearch.countIn(str, lowerQuery);
-          matchCounts[path] = matches;
-        }
-        return 1;
-      }
-
-      if (lineMemo != null && (val is List || val is Map)) {
-        final cached = lineMemo[val];
-        if (cached != null && !hasQuery) return cached;
-      }
-
       int lines = 1;
-      int subtreeMatches = 0;
-
-      if (val is List) {
-        if (val.isEmpty) {
-          lines = 1;
-        } else {
-          int total = 2;
+      int matches = 0;
+      if (val is List || val is Map) {
+        if (val is List && val.isNotEmpty) {
+          lines = 2;
           for (var i = 0; i < val.length; i++) {
             final childPath = '$path[$i]';
-            total += walk(val[i], childPath);
-            if (hasQuery) {
-              subtreeMatches += matchCounts[childPath] ?? 0;
-            }
+            lines += walk(val[i], childPath);
+            matches += matchCounts[childPath] ?? 0;
           }
-          lines = total;
-        }
-      } else if (val is Map) {
-        if (val.isEmpty) {
-          lines = 1;
-        } else {
-          int total = 2;
+        } else if (val is Map && val.isNotEmpty) {
+          lines = 2;
           for (final entry in val.entries) {
-            final keyStr = '"${entry.key}"';
-            if (hasQuery) {
-              subtreeMatches += JsonSearch.countIn(keyStr, lowerQuery);
-            }
-            final childPath = '$path.${entry.key}';
-            total += walk(entry.value, childPath);
-            if (hasQuery) {
-              subtreeMatches += matchCounts[childPath] ?? 0;
-            }
+            matches += JsonSearch.countIn('"${entry.key}"', lowerQuery);
+            final childPath =
+                '$path.${JsonSearch.pathKey(entry.key.toString())}';
+            lines += walk(entry.value, childPath);
+            matches += matchCounts[childPath] ?? 0;
           }
-          lines = total;
         }
+        if (lineMemo != null) lineMemo[val] = lines;
+      } else {
+        if (val is String) lines = _stringLines(val);
+        matches = JsonSearch.countIn(
+            val is String ? '"$val"' : val.toString(), lowerQuery);
       }
-
-      if (hasQuery) {
-        matchCounts[path] = subtreeMatches;
-      }
-      if (lineMemo != null && (val is List || val is Map)) {
-        lineMemo[val] = lines;
-      }
+      if (matches != 0) matchCounts[path] = matches;
       return lines;
     }
 
     final totalLines = walk(value, r'$');
     return (lineCount: totalLines, matchCounts: matchCounts);
+  }
+
+  static const isolateThreshold = 5000;
+
+  /// Stop as soon as the isolate threshold is exceeded. Never cache partial
+  /// subtree sizes as real line numbers.
+  static int estimateLines(Object? data) {
+    var remainingChars = 256 * 1024;
+    int visit(Object? node, int budget) {
+      if (node is String) {
+        remainingChars -= node.length;
+        if (remainingChars < 0) return budget + 1;
+      }
+      if (node is! List && node is! Map) return 1;
+      final Iterable<Object?> children =
+          node is Map ? node.values : node as List;
+      if (node is Map && node.length <= budget) {
+        for (final key in node.keys) {
+          if (key is String) remainingChars -= key.length;
+          if (remainingChars < 0) return budget + 1;
+        }
+      }
+      if (children.isEmpty) return 1;
+      if (children.length + 2 > budget) return budget + 1;
+      var total = 2;
+      for (final child in children) {
+        total += visit(child, budget - total);
+        if (total > budget) break;
+      }
+      return total;
+    }
+
+    return visit(data, isolateThreshold);
   }
 
   /// Asynchronously flattens large JSON data (>5000 lines) using an isolate.
@@ -247,36 +289,43 @@ class JsonLineFlattener {
     int? activeGlobalIndex,
     int? knownLineCount,
     Map<String, int>? matchCounts,
+  }) async =>
+      (await layoutAsync(
+              data: data,
+              expansion: expansion,
+              baseTextStyle: baseTextStyle,
+              query: query,
+              matchOffset: matchOffset,
+              activeGlobalIndex: activeGlobalIndex,
+              knownLineCount: knownLineCount,
+              matchCounts: matchCounts))
+          .lines;
+
+  static Future<JsonLayout> layoutAsync({
+    required Object? data,
+    required JsonExpansionState expansion,
+    required TextStyle baseTextStyle,
+    String? query,
+    int matchOffset = 0,
+    int? activeGlobalIndex,
+    int? knownLineCount,
+    Map<String, int>? matchCounts,
   }) async {
-    final lineCount = knownLineCount ?? countExpandedLines(data);
-    if (lineCount > 5000) {
-      return compute(
-        _flattenWorker,
-        _FlattenWorkerParams(
-          data: data,
-          query: query,
-          matchOffset: matchOffset,
-          activeGlobalIndex: activeGlobalIndex,
-          forceCollapse: expansion.forceCollapse,
-          collapsedPaths: expansion.userCollapsedPaths,
-          explicitState: expansion.explicitState,
-          baseTextStyle: baseTextStyle,
-          matchCounts: matchCounts,
-        ),
-      );
-    }
-    final effectiveMatchCounts = matchCounts ??
-        (query != null && query.isNotEmpty
-            ? countLinesAndMatches(data, query).matchCounts
-            : null);
-    final flattener = JsonLineFlattener(
-      expansion: expansion,
+    final lineCount = knownLineCount ?? estimateLines(data);
+    final params = _FlattenWorkerParams(
+      data: data,
+      query: query,
+      matchOffset: matchOffset,
       activeGlobalIndex: activeGlobalIndex,
-      matchCounts: effectiveMatchCounts,
-      lineCountMemo: null,
+      forceCollapse: expansion.forceCollapse,
+      collapsedPaths: expansion.userCollapsedPaths,
+      explicitState: expansion.explicitState,
       baseTextStyle: baseTextStyle,
+      matchCounts: matchCounts,
     );
-    return flattener.flatten(data, query: query, matchOffset: matchOffset);
+    return lineCount > isolateThreshold
+        ? compute(_flattenWorker, params)
+        : _flattenWorker(params);
   }
 
   /// Counts how many lines [value] would occupy when **fully expanded**.
@@ -288,7 +337,8 @@ class JsonLineFlattener {
     dynamic value, [
     Expando<int>? memo,
   ]) {
-    if (value == null || value is bool || value is num || value is String) {
+    if (value is String) return _stringLines(value);
+    if (value == null || value is bool || value is num) {
       return 1;
     }
     if (memo != null && (value is List || value is Map)) {
@@ -312,8 +362,8 @@ class JsonLineFlattener {
         count = 1;
       } else {
         int total = 2;
-        for (final entry in value.entries) {
-          total += countExpandedLines(entry.value, memo);
+        for (final child in value.values) {
+          total += countExpandedLines(child, memo);
         }
         count = total;
       }
@@ -342,6 +392,56 @@ class JsonLineFlattener {
     required int realLine,
     required List<JsonLine> output,
   }) {
+    // Offscreen rows need only geometry and toggle metadata. Keep chunked
+    // strings and highlighted rows on the normal multi-span path.
+    if (expansion.forceCollapse &&
+        (query == null ||
+            (matchCounts != null &&
+                matchCounts![path] == null &&
+                (key == null || JsonSearch.countIn('"$key"', query) == 0))) &&
+        !(value is String && (value.length > 2000 || value.contains('\n')))) {
+      final size = switch (value) {
+        List list => list.length,
+        Map map => map.length,
+        _ => 0,
+      };
+      if (size == 0 || !expansion.isExpanded(path, size)) {
+        final folded = size > 0;
+        output.add(_PlainLine(
+          indentLevel: indent,
+          realLineNumber: realLine,
+          key: key,
+          isLast: isLast,
+          base: baseTextStyle,
+          text: switch (value) {
+            Map() => folded ? '{' : '{}',
+            List() => folded ? '[' : '[]',
+            String() => '"$value"',
+            _ => value.toString(),
+          },
+          color: switch (value) {
+            String() => JsonViewerColors.string,
+            num() => JsonViewerColors.number,
+            bool() => JsonViewerColors.boolean,
+            null => JsonViewerColors.nullValue,
+            _ => JsonViewerColors.punctuation,
+          },
+          collapsible: folded
+              ? JsonCollapsibleInfo(
+                  path: path,
+                  childCount: size,
+                  isExpanded: false,
+                  matchOffset: matchOffset)
+              : null,
+        ));
+        return (
+          matchOffset: matchOffset,
+          nextRealLine:
+              realLine + (folded ? countExpandedLines(value, lineCountMemo) : 1)
+        );
+      }
+    }
+
     int currentOffset = matchOffset;
 
     final keySpans = <TextSpan>[];
@@ -465,7 +565,7 @@ class JsonLineFlattener {
         ));
         return (matchOffset: currentOffset, nextRealLine: realLine + 1);
       }
-      final entries = value.entries.toList();
+      var index = 0;
       return _emitCollapsible(
         output: output,
         indent: indent,
@@ -475,19 +575,19 @@ class JsonLineFlattener {
         closeBracket: '}',
         commaSpan: commaSpan,
         path: path,
-        childCount: entries.length,
+        childCount: value.length,
         query: query,
         matchOffset: currentOffset,
         realLine: realLine,
         rawValue: value,
-        children: entries.asMap().entries.map(
-              (e) => _ChildEntry(
-                key: e.value.key.toString(),
-                value: e.value.value,
-                isLast: e.key == entries.length - 1,
-                childPath: '$path.${e.value.key}',
-              ),
-            ),
+        children: value.entries.map(
+          (e) => _ChildEntry(
+            key: e.key.toString(),
+            value: e.value,
+            isLast: ++index == value.length,
+            childPath: '$path.${JsonSearch.pathKey(e.key.toString())}',
+          ),
+        ),
       );
     }
 
@@ -515,41 +615,85 @@ class JsonLineFlattener {
     TextSpan? commaSpan,
     int realLine,
   ) {
-    final spans = <TextSpan>[...keySpans];
-    bool hasActiveMatch = false;
-
-    if (query != null) {
-      final valueSpans = JsonSearch.buildHighlightedSpans(
-        valueText,
-        query,
-        matchOffset,
-        activeGlobalIndex,
-        valueColor,
-      );
-      final activeInValue = valueSpans.any(
-        (s) => s.style?.backgroundColor == JsonViewerColors.activeHighlight,
-      );
-      final activeInKey = keySpans.any(JsonSearch.spanHasActiveHighlight);
-      hasActiveMatch = activeInValue || activeInKey;
-      spans.addAll(valueSpans);
-      matchOffset += JsonSearch.countIn(valueText, query);
-    } else {
-      spans.add(TextSpan(
-        text: valueText,
-        style: baseTextStyle.copyWith(color: valueColor),
-      ));
+    if (query != null && query.isNotEmpty) {
+      return _searchRows(output, indent, keySpans, valueText, valueColor,
+          matchOffset, query, commaSpan, realLine, [(0, valueText.length)]);
     }
-
-    if (commaSpan != null) spans.add(commaSpan);
-
-    output.add(JsonLine(
-      indentLevel: indent,
-      realLineNumber: realLine,
-      spans: spans,
-      hasActiveMatch: hasActiveMatch,
-    ));
-
+    output.add(JsonLine(indentLevel: indent, realLineNumber: realLine, spans: [
+      ...keySpans,
+      TextSpan(
+          text: valueText, style: baseTextStyle.copyWith(color: valueColor)),
+      if (commaSpan != null) commaSpan,
+    ]));
     return (matchOffset: matchOffset, nextRealLine: realLine + 1);
+  }
+
+  static int _stringLines(String value) =>
+      value.length <= 2000 && !value.contains('\n') ? 1 : _chunks(value).length;
+
+  /// Coordinates include the surrounding quotes. Never split a UTF-16 pair.
+  static Iterable<(int, int)> _chunks(String value) sync* {
+    var start = 0;
+    while (true) {
+      final newline = value.indexOf('\n', start);
+      final end = newline < 0 ? value.length : newline;
+      while (end - start > 1000) {
+        var cut = start + 1000;
+        if (value.codeUnitAt(cut - 1) & 0xfc00 == 0xd800) cut--;
+        yield (start == 0 ? 0 : start + 1, cut + 1);
+        start = cut;
+      }
+      yield (start == 0 ? 0 : start + 1, end + (newline < 0 ? 2 : 1));
+      if (newline < 0) break;
+      start = newline + 1;
+    }
+  }
+
+  /// Scan the complete value once. Each row remembers where to resume
+  /// highlighting, including a match that started on the preceding row.
+  ({int matchOffset, int nextRealLine}) _searchRows(
+    List<JsonLine> output,
+    int indent,
+    List<TextSpan> keys,
+    String text,
+    Color color,
+    int offset,
+    String query,
+    TextSpan? comma,
+    int line,
+    Iterable<(int, int)> chunks,
+  ) {
+    final lower = text.toLowerCase();
+    int next = lower.indexOf(query);
+    for (final (start, end) in chunks) {
+      final first = next;
+      final initial = offset;
+      while (next >= 0 && next + query.length <= end) {
+        offset++;
+        next = lower.indexOf(query, next + query.length);
+      }
+      final last = offset + (next >= 0 && next < end ? 1 : 0);
+      final active = activeGlobalIndex;
+      output.add(_SearchLine(
+          indentLevel: start == 0 ? indent : indent + 1,
+          realLineNumber: line++,
+          keys: start == 0 ? keys : const [],
+          comma: end == text.length ? comma : null,
+          text: text,
+          lower: lower,
+          query: query,
+          color: color,
+          start: start,
+          end: end,
+          first: first,
+          initial: initial,
+          completeEnd: offset,
+          active: active,
+          hasActiveMatch:
+              (start == 0 && keys.any(JsonSearch.spanHasActiveHighlight)) ||
+                  (active != null && active >= initial && active < last)));
+    }
+    return (matchOffset: offset, nextRealLine: line);
   }
 
   ({int matchOffset, int nextRealLine}) _emitChunkedString({
@@ -562,74 +706,44 @@ class JsonLineFlattener {
     required String? query,
     required int realLine,
   }) {
-    final splitLines = value.split('\n');
-    final rawLines = <String>[];
-    const maxLineLen = 1000;
-    for (final l in splitLines) {
-      if (l.length <= maxLineLen) {
-        rawLines.add(l);
-      } else {
-        for (int i = 0; i < l.length; i += maxLineLen) {
-          rawLines.add(l.substring(i, math.min(i + maxLineLen, l.length)));
-        }
-      }
-    }
-
-    int lineNum = realLine;
-    int offset = currentOffset;
-
-    for (int i = 0; i < rawLines.length; i++) {
-      final lineStr = rawLines[i];
-      final isFirst = i == 0;
-      final isLastLine = i == rawLines.length - 1;
-
-      final chunkSpans = <TextSpan>[
-        if (isFirst) ...keySpans,
-      ];
-
-      final prefix = isFirst ? '"' : '';
-      final suffix = isLastLine ? '"' : '';
-      final displayText = '$prefix$lineStr$suffix';
-
-      bool hasActiveMatch = false;
-      if (query != null) {
-        final highlighted = JsonSearch.buildHighlightedSpans(
-          displayText,
-          query,
-          offset,
-          activeGlobalIndex,
+    final text = '"$value"';
+    if (query != null && query.isNotEmpty) {
+      return _searchRows(
+          output,
+          indent,
+          keySpans,
+          text,
           JsonViewerColors.string,
-        );
-        final activeInText = highlighted.any(
-          (s) => s.style?.backgroundColor == JsonViewerColors.activeHighlight,
-        );
-        final activeInKey =
-            isFirst && keySpans.any(JsonSearch.spanHasActiveHighlight);
-        hasActiveMatch = activeInText || activeInKey;
-        chunkSpans.addAll(highlighted);
-        offset += JsonSearch.countIn(displayText, query);
-      } else {
-        chunkSpans.add(TextSpan(
-          text: displayText,
-          style: baseTextStyle.copyWith(color: JsonViewerColors.string),
-        ));
-      }
-
-      if (isLastLine && commaSpan != null) {
-        chunkSpans.add(commaSpan);
-      }
-
-      output.add(JsonLine(
-        indentLevel: isFirst ? indent : indent + 1,
-        realLineNumber: lineNum,
-        spans: chunkSpans,
-        hasActiveMatch: hasActiveMatch,
-      ));
-
-      lineNum++;
+          currentOffset,
+          query,
+          commaSpan,
+          realLine,
+          _chunks(value));
     }
-
-    return (matchOffset: offset, nextRealLine: lineNum);
+    for (final (start, end) in _chunks(value)) {
+      final display = text.substring(start, end);
+      if (start == 0 && keySpans.isNotEmpty) {
+        output.add(
+            JsonLine(indentLevel: indent, realLineNumber: realLine++, spans: [
+          ...keySpans,
+          TextSpan(
+              text: display,
+              style: baseTextStyle.copyWith(color: JsonViewerColors.string)),
+          if (end == text.length && commaSpan != null) commaSpan,
+        ]));
+      } else {
+        output.add(_PlainLine(
+            indentLevel: start == 0 ? indent : indent + 1,
+            realLineNumber: realLine++,
+            key: null,
+            isLast: end != text.length || commaSpan == null,
+            base: baseTextStyle,
+            text: display,
+            color: JsonViewerColors.string,
+            collapsible: null));
+      }
+    }
+    return (matchOffset: currentOffset, nextRealLine: realLine);
   }
 
   /// Emit lines for a collapsible Map or List.
@@ -800,7 +914,15 @@ class _FlattenWorkerParams {
   });
 }
 
-List<JsonLine> _flattenWorker(_FlattenWorkerParams params) {
+typedef JsonLayout = ({
+  List<JsonLine> lines,
+  Map<String, int>? matchCounts,
+  Set<String> autoExpanded,
+  int width,
+  int activeRow,
+});
+
+JsonLayout _flattenWorker(_FlattenWorkerParams params) {
   final expansion = JsonExpansionState()..forceCollapse = params.forceCollapse;
   for (final path in params.collapsedPaths) {
     expansion.markUserCollapsed(path);
@@ -822,9 +944,145 @@ List<JsonLine> _flattenWorker(_FlattenWorkerParams params) {
     lineCountMemo: null,
     baseTextStyle: params.baseTextStyle,
   );
-  return flattener.flatten(
+  final lines = flattener.flatten(
     params.data,
     query: params.query,
     matchOffset: params.matchOffset,
   );
+  var width = 0;
+  var activeRow = -1;
+  for (var i = 0; i < lines.length; i++) {
+    width = math.max(width, lines[i].approximateLength);
+    if (activeRow < 0 && lines[i].hasActiveMatch) activeRow = i;
+  }
+  return (
+    width: width,
+    activeRow: activeRow,
+    lines: lines,
+    matchCounts: matchCounts,
+    autoExpanded: expansion.autoExpandedPaths
+  );
+}
+
+/// A single unhighlighted row. Spans live only as long as the visible widget.
+class _PlainLine extends JsonLine {
+  final String? key;
+  final bool isLast;
+  final TextStyle base;
+  final String text;
+  final Color color;
+
+  const _PlainLine({
+    required super.indentLevel,
+    required super.realLineNumber,
+    required super.collapsible,
+    required this.key,
+    required this.isLast,
+    required this.base,
+    required this.text,
+    required this.color,
+  }) : super(spans: const []);
+
+  @override
+  int get approximateLength =>
+      indentLevel * 2 +
+      (key == null ? 0 : key!.length + 4) +
+      text.length +
+      (collapsible == null ? 0 : 4) +
+      (isLast ? 0 : 1);
+
+  @override
+  List<TextSpan> get spans {
+    final punctuation = base.copyWith(color: JsonViewerColors.punctuation);
+    return [
+      if (key != null) ...[
+        TextSpan(
+            text: '"$key"', style: base.copyWith(color: JsonViewerColors.key)),
+        TextSpan(text: ': ', style: punctuation),
+      ],
+      TextSpan(text: text, style: base.copyWith(color: color)),
+      if (collapsible != null) ...[
+        TextSpan(
+            text: ' … ',
+            style:
+                base.copyWith(color: InterceptlyTheme.textMuted, fontSize: 10)),
+        TextSpan(text: text == '{' ? '}' : ']', style: punctuation),
+      ],
+      if (!isLast) TextSpan(text: ',', style: punctuation),
+    ];
+  }
+}
+
+class _SearchLine extends JsonLine {
+  final String text, lower, query;
+  final int start, end, first, initial, completeEnd;
+  final int? active;
+  final Color color;
+  final List<TextSpan> keys;
+  final TextSpan? comma;
+  const _SearchLine(
+      {required super.indentLevel,
+      required super.realLineNumber,
+      required super.hasActiveMatch,
+      required this.text,
+      required this.lower,
+      required this.query,
+      required this.color,
+      required this.start,
+      required this.end,
+      required this.first,
+      required this.initial,
+      required this.completeEnd,
+      required this.active,
+      required this.keys,
+      required this.comma})
+      : super(spans: const []);
+
+  @override
+  int get approximateLength =>
+      indentLevel * 2 +
+      end -
+      start +
+      (comma == null ? 0 : 1) +
+      keys.fold<int>(0, (n, k) => n + (k.text?.length ?? 0));
+
+  @override
+  List<TextSpan> get spans {
+    final result = <TextSpan>[...keys];
+    var cursor = start;
+    var index = initial;
+    var pos = first;
+    void emit(int until, [Color? background]) {
+      if (until <= cursor) return;
+      result.add(TextSpan(
+          text: text.substring(cursor, until),
+          style: TextStyle(color: color, backgroundColor: background)));
+      cursor = until;
+    }
+
+    while (pos >= 0 && pos < end) {
+      emit(pos);
+      final selected = index == active;
+      var until = pos + query.length;
+      index++;
+      // Adjacent hits with identical paint can share one span.
+      while (!selected &&
+          index != active &&
+          until < end &&
+          lower.startsWith(query, until)) {
+        until += query.length;
+        index++;
+      }
+      emit(
+          math.min(end, until),
+          selected
+              ? JsonViewerColors.activeHighlight
+              : JsonViewerColors.highlight);
+      if (cursor >= end) break;
+      pos = lower.indexOf(query, until);
+    }
+    emit(end);
+    if (comma != null) result.add(comma!);
+    return result;
+  }
 }

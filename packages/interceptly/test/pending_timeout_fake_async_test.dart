@@ -1,5 +1,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -24,7 +26,7 @@ void main() {
         () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 45),
           ),
         );
@@ -62,7 +64,7 @@ void main() {
         () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 45),
           ),
         );
@@ -93,7 +95,7 @@ void main() {
     test('custom pendingTimeout is respected when configured', () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 10),
           ),
         );
@@ -132,7 +134,7 @@ void main() {
           method: 'GET',
           url: 'https://api.example.com/item',
           timestamp: DateTime.now(),
-          settings: const InterceptlySettings(),
+          settings: const EngineSettings(),
         );
 
         expect(index.entries.first.hasError, isFalse);
@@ -149,7 +151,7 @@ void main() {
     test('multiple concurrent pending requests timeout independently', () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 45),
           ),
         );
@@ -190,7 +192,7 @@ void main() {
     test('recordRealtimeConnection does NOT time out after pendingTimeout', () {
       fakeAsync((async) {
         final engine = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             pendingTimeout: Duration(seconds: 45),
           ),
         );

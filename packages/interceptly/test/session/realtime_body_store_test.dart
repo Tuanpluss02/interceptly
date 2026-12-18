@@ -23,6 +23,23 @@ void main() {
   });
 
   group('RealtimeBodyStore', () {
+    test('concurrent appends retain the newest segments and clear removes them',
+        () async {
+      final store = RealtimeBodyStore(maxFileBytes: 12, segmentBytes: 4);
+      addTearDown(store.dispose);
+      await store.initForWrite(tempDir.path);
+      final results = await Future.wait(List.generate(
+          5, (i) => store.append(Uint8List.fromList([i, i, i, i]))));
+      for (var i = 2; i < 5; i++) {
+        expect(await store.readBytes(results[i].$1, 4), [i, i, i, i]);
+      }
+      await expectLater(store.readBytes(results[1].$1, 4),
+          throwsA(isA<FileSystemException>()));
+      await store.resetFile(tempDir.path);
+      expect(await tempDir.list().length, 1);
+      expect(store.rotationCount, greaterThan(results.last.$3));
+    });
+
     test('initializes and reports state correctly', () async {
       final store = RealtimeBodyStore();
       addTearDown(store.dispose);

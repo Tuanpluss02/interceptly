@@ -10,6 +10,7 @@ import 'package:interceptly/src/engine/interceptly_engine.dart';
 import 'package:interceptly/src/model/index_entry.dart';
 import 'package:interceptly/src/ui/detail/request_detail_page.dart';
 import 'package:interceptly/src/ui/scope/interceptly_scope.dart';
+import 'package:interceptly/src/ui/widgets/json_viewer/json_viewer.dart';
 
 class _StubScopeController extends InterceptlyScopeController {
   _StubScopeController(this.record, {required super.engine});
@@ -104,8 +105,13 @@ void main() {
     expect(
       find.textContaining('ZZFULLZZ'),
       findsNothing,
-      reason: 'maxUiPreviewBytes must cap what the detail view decodes',
+      reason: 'The UI preview cap must limit what the detail view decodes',
     );
+    final viewer = tester
+        .widgetList<JsonViewer>(find.byType(JsonViewer))
+        .singleWhere((widget) => widget.copySource != null);
+    expect(await viewer.copySource!(), fullText);
+    expect(find.textContaining('ZZFULLZZ'), findsNothing);
   });
 
   testWidgets('untruncated body still decodes the full byte buffer',

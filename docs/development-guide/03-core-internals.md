@@ -182,7 +182,7 @@ class BodyStore {
 
 ```dart
 class RealtimeBodyStore {
-  // Single append-only file per session rotation
+  // Append-only segments with generation checks on reset
   // Frames stored as: [length:4 bytes][data:bytes]
   // Index tracks file offset + rotation count
   
@@ -204,8 +204,6 @@ class RealtimeBodyStore {
 ```dart
 const InterceptlySettings(
   maxBodyBytes: 5 * 1024 * 1024,      // 5MB hard cap per body
-  bodyOffloadThreshold: 50 * 1024,    // 50KB → disk offload
-  previewTruncationBytes: 16 * 1024,  // 16KB preview for pending rows
 );
 ```
 

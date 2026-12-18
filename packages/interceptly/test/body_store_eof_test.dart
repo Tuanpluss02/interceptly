@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -165,7 +167,7 @@ void main() {
         'end-to-end via InterceptlyEngine when session file is purged or rotated',
         () async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(bodyOffloadThreshold: 50),
+        settings: const EngineSettings(bodyOffloadThreshold: 50),
       );
       addTearDown(engine.dispose);
       await engine.initialize();

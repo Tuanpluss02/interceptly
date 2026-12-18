@@ -95,17 +95,12 @@ void main() {
   if (kDebugMode || kProfileMode || inspectQaRelease) {
     Interceptly.init(
       navigatorKey: navigatorKey,
-      settings: const InterceptlySettings(
-        allowInRelease: inspectQaRelease,
-        maxEntries: 1000,
-        maxFramesPerSession: 1000,
-      ),
     );
   }
 }
 ```
 
-**Release builds disable capture and skip inspector setup by default.** With the example above, run an internal QA build with `flutter run --release --dart-define=INSPECT_QA_RELEASE=true`. Omit the define for production builds.
+**Calling `init` in a release build now enables capture.** Gate initialization and adapter attachment with the same build flag. With the example above, run an internal QA build with `flutter run --release --dart-define=INSPECT_QA_RELEASE=true`. Omit the define for production builds.
 
 ### 3. Attach Network Adapters
 
@@ -187,9 +182,9 @@ See [`packages/interceptly_mcp/README.md`](packages/interceptly_mcp/README.md) f
 | `showFloatingButton` | `bool` | `true` | Whether to display the draggable floating action button overlay |
 | `fabChild` | `Widget?` | `null` | Optional custom widget rendered inside the floating action button |
 | `customTrigger` | `Stream<void>?` | `null` | Stream triggering inspector opening (e.g. shake detector, volume keys, gesture) |
-| `settings` | `InterceptlySettings?` | Default settings | Storage thresholds, body caps, filtering predicates, and timeout durations |
+| `settings` | `InterceptlySettings?` | Default settings | History limits, maximum body size and URL filtering |
 
-> In release mode, `Interceptly.init` returns immediately unless `InterceptlySettings.allowInRelease` is enabled.
+> **Migrating to 2.4.0** — Gate `Interceptly.init` and headless `Interceptly.instance.initialize()` in the app. Calling either opts a release build into capture. Remove all settings except `maxEntries`, `maxBodyBytes`, `maxFramesPerSession` and `shouldCapture`. The engine can now write temporary payload files in every capture session. If your app requires memory-only capture, do not enable inspection.
 
 ### Overlay & Navigation Triggers
 

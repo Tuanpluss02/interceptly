@@ -59,6 +59,8 @@ class JsonExpansionState {
     _searchAutoExpanded.add(path);
   }
 
+  Set<String> get autoExpandedPaths => Set.unmodifiable(_searchAutoExpanded);
+
   /// Clears auto-expanded search nodes (e.g. when search query changes).
   void clearSearchAutoExpanded() {
     _searchAutoExpanded.clear();

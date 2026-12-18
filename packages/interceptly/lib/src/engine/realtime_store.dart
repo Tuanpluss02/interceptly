@@ -6,9 +6,49 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../capture/body_bytes.dart';
 import '../model/body_location.dart';
 import '../model/realtime_frame.dart';
 import 'realtime_body_store.dart';
+
+String _previewText((String, int) args) {
+  final (text, limit) = args;
+  return truncateUtf8(
+      text.length > limit ? text.substring(0, limit) : text, limit);
+}
+
+String _decodePreview(Uint8List bytes) {
+  var start = bytes.length - 1;
+  while (start > 0 && bytes[start] & 0xc0 == 0x80) {
+    start--;
+  }
+  final lead = bytes[start];
+  final width = lead >= 0xf0
+      ? 4
+      : lead >= 0xe0
+          ? 3
+          : lead >= 0xc0
+              ? 2
+              : 1;
+  return utf8.decode(
+      start + width > bytes.length
+          ? Uint8List.sublistView(bytes, 0, start)
+          : bytes,
+      allowMalformed: true);
+}
+
+String _decodeFrame(Uint8List bytes) =>
+    utf8.decode(bytes, allowMalformed: true);
+
+/// Distinct from text frames, even if a server sends the same error text.
+enum PayloadFailure {
+  expired('Payload expired due to file rotation'),
+  unavailable('Payload unavailable'),
+  incomplete('Payload is incomplete');
+
+  const PayloadFailure(this.message);
+  final String message;
+}
 
 /// A high-performance, dynamic circular buffer that grows on demand from a small
 /// initial allocation up to [maxCapacity], and then operates as an O(1) ring buffer.
@@ -25,6 +65,26 @@ class DynamicCircularBuffer {
   late List<RealtimeFrame?> _buffer;
   int _head = 0;
   int _count = 0;
+  int _inlineBytes = 0;
+  int get inlineBytes => _inlineBytes;
+  // In-flight writes are transient. Only settled memory frames should
+  // influence the offload decision for subsequent small messages.
+  final _writing = Set<RealtimeFrame>.identity();
+  int _writingBytes = 0;
+  int get settledBytes => _inlineBytes - _writingBytes;
+
+  static int _size(RealtimeFrame frame) {
+    if (frame.location != BodyLocation.memory) return 0;
+    return frame.preEncodedBytes?.length ??
+        frame.binaryPayload?.length ??
+        (frame.textPayload == null ? 0 : utf8ByteLength(frame.textPayload!));
+  }
+
+  void _removeSize(RealtimeFrame frame) {
+    final size = _size(frame);
+    _inlineBytes -= size;
+    if (_writing.remove(frame)) _writingBytes -= size;
+  }
 
   /// Current number of items in the buffer.
   int get count => _count;
@@ -45,7 +105,10 @@ class DynamicCircularBuffer {
   ///
   /// Expands capacity exponentially (up to [_maxCapacity]) when full.
   /// Once [_maxCapacity] is reached, overwrites the oldest element in O(1).
-  void add(RealtimeFrame item) {
+  void add(RealtimeFrame item, {bool writing = false}) {
+    final size = _size(item);
+    _inlineBytes += size;
+    if (writing && _writing.add(item)) _writingBytes += size;
     if (_count < _capacity) {
       final index = (_head + _count) % _capacity;
       _buffer[index] = item;
@@ -61,6 +124,7 @@ class DynamicCircularBuffer {
       return;
     }
 
+    _removeSize(_buffer[_head]!);
     _buffer[_head] = item;
     _head = (_head + 1) % _capacity;
   }
@@ -80,6 +144,7 @@ class DynamicCircularBuffer {
   RealtimeFrame? evictOldest() {
     if (_count == 0) return null;
     final item = _buffer[_head];
+    _removeSize(item!);
     _buffer[_head] = null;
     _head = (_head + 1) % _capacity;
     _count--;
@@ -101,6 +166,8 @@ class DynamicCircularBuffer {
     for (var i = _count - 1; i >= 0; i--) {
       final index = (_head + i) % _capacity;
       if (_buffer[index]?.id == id) {
+        _removeSize(_buffer[index]!);
+        _inlineBytes += _size(newFrame);
         _buffer[index] = newFrame;
         return true;
       }
@@ -131,6 +198,9 @@ class DynamicCircularBuffer {
     _buffer.fillRange(0, _capacity, null);
     _head = 0;
     _count = 0;
+    _inlineBytes = 0;
+    _writingBytes = 0;
+    _writing.clear();
   }
 }
 
@@ -205,7 +275,8 @@ class RealtimeStore {
   bool _hasPendingNotification = false;
   bool _isDisposed = false;
 
-  final RealtimeBodyStore _bodyStore = RealtimeBodyStore();
+  final RealtimeBodyStore _bodyStore =
+      RealtimeBodyStore(segmentBytes: 5 * 1024 * 1024);
   String? _diskDirPath;
   Future<void>? _diskInitFuture;
 
@@ -343,22 +414,25 @@ class RealtimeStore {
     int offloadThreshold = 32768,
     String? engineId,
   }) {
-    recordFrameSync(frame);
-    if (persistToDisk &&
+    final writing = persistToDisk &&
         frame.location == BodyLocation.memory &&
-        frame.payloadSizeBytes >= offloadThreshold) {
+        (frame.payloadSizeBytes >= offloadThreshold ||
+            _settledBytes + DynamicCircularBuffer._size(frame) >
+                8 * 1024 * 1024);
+    recordFrameSync(frame, writing: writing);
+    if (writing) {
       return _offloadAndReplaceFrame(frame, engineId: engineId);
     }
     return Future<void>.value();
   }
 
   /// Appends [frame] to the session buffer synchronously, enforces global budget, and updates counters.
-  void recordFrameSync(RealtimeFrame frame) {
+  void recordFrameSync(RealtimeFrame frame, {bool writing = false}) {
     if (_isDisposed) return;
 
     final buffer = _getOrCreateBuffer(frame.sessionId);
     final countBefore = buffer.count;
-    buffer.add(frame);
+    buffer.add(frame, writing: writing);
     final countAfter = buffer.count;
 
     if (countAfter > countBefore) {
@@ -377,6 +451,38 @@ class RealtimeStore {
     _scheduleNotification();
   }
 
+  int get _settledBytes =>
+      _buffersBySession.values.fold<int>(0, (sum, b) => sum + b.settledBytes);
+
+  void _retainAfterFailure(RealtimeFrame frame) {
+    if (_isDisposed) return;
+    final available = 8 * 1024 * 1024 - _settledBytes;
+    final limit = available < 1024 ? 1024 : available;
+    final binary = frame.binaryPayload;
+    final text = frame.textPayload;
+    final replacement = RealtimeFrame(
+      id: frame.id,
+      sessionId: frame.sessionId,
+      timestamp: frame.timestamp,
+      type: frame.type,
+      direction: frame.direction,
+      eventName: frame.eventName,
+      payloadSizeBytes: frame.payloadSizeBytes,
+      shortPreview: frame.shortPreview,
+      binaryPayload: binary != null && binary.length > limit
+          ? binary.sublist(0, limit)
+          : binary,
+      textPayload: text == null || frame.payloadSizeBytes <= limit
+          ? text
+          : truncateUtf8(
+              text.length > limit ? text.substring(0, limit) : text, limit),
+    );
+    if (replaceFrame(replacement)) {
+      _dirtyNotifierSessions.add(frame.sessionId);
+      _scheduleNotification();
+    }
+  }
+
   Future<void> _offloadAndReplaceFrame(
     RealtimeFrame frame, {
     String? engineId,
@@ -387,7 +493,10 @@ class RealtimeStore {
         engineId: engineId,
       );
     }
-    if (!_bodyStore.isInitialized || _isDisposed) return;
+    if (!_bodyStore.isInitialized || _isDisposed) {
+      _retainAfterFailure(frame);
+      return;
+    }
 
     final Uint8List bytes = frame.preEncodedBytes ??
         (frame.type == FrameType.text
@@ -413,6 +522,7 @@ class RealtimeStore {
 
       replaceFrame(offloaded);
     } catch (error) {
+      _retainAfterFailure(frame);
       debugPrint(
           '[Interceptly] realtime body offload fallback to memory: $error');
     }
@@ -421,29 +531,40 @@ class RealtimeStore {
   /// Loads full payload for [frame] asynchronously from disk or memory.
   ///
   /// Snapshots the body store generation before disk reads and revalidates
-  /// afterwards; a rotation or reset mid-read returns an expired placeholder
+  /// afterwards; a rotation or reset mid-read returns a typed failure
   /// instead of new-session bytes aliased as the old frame.
-  Future<dynamic> loadPayload(RealtimeFrame frame) async {
+  Future<Object> loadPayload(RealtimeFrame frame, {int? previewLimit}) async {
     if (frame.location == BodyLocation.memory) {
       if (frame.type == FrameType.text) {
-        return frame.textPayload ?? '';
+        final text = frame.textPayload ?? '';
+        if (previewLimit != null && frame.payloadSizeBytes > previewLimit) {
+          return compute(_previewText, (text, previewLimit));
+        }
+        return text;
       }
-      return frame.binaryPayload ?? Uint8List(0);
+      final binary = frame.binaryPayload ?? Uint8List(0);
+      return previewLimit != null && binary.length > previewLimit
+          ? Uint8List.sublistView(binary, 0, previewLimit)
+          : binary;
     }
 
     if (frame.rotationCount != null &&
         frame.rotationCount! < _bodyStore.rotationCount) {
-      return '[Payload expired due to file rotation]';
+      return PayloadFailure.expired;
     }
 
     if (!_bodyStore.isInitialized) {
-      return '[Payload unavailable: store uninitialized]';
+      return PayloadFailure.unavailable;
     }
 
     final offset = frame.fileOffset;
-    final length = frame.fileLength;
+    final stored = frame.fileLength;
+    final length =
+        stored != null && previewLimit != null && stored > previewLimit
+            ? previewLimit
+            : stored;
     if (offset == null || length == null || length <= 0) {
-      return frame.type == FrameType.text ? '' : Uint8List(0);
+      return PayloadFailure.unavailable;
     }
 
     try {
@@ -451,23 +572,27 @@ class RealtimeStore {
       final bytes = await _bodyStore.readBytes(offset, length);
       final rotAfter = _bodyStore.rotationCount;
       if (frame.rotationCount != null && frame.rotationCount! < rotAfter) {
-        return '[Payload expired due to file rotation]';
+        return PayloadFailure.expired;
       }
       if (rotBefore != rotAfter) {
-        return '[Payload expired due to file rotation]';
+        return PayloadFailure.expired;
       }
       if (bytes.length < length) {
-        return '[Payload unavailable: truncated body store]';
+        return PayloadFailure.incomplete;
       }
       if (frame.type == FrameType.text) {
-        return utf8.decode(bytes, allowMalformed: true);
+        final decode =
+            stored != null && stored > length ? _decodePreview : _decodeFrame;
+        return bytes.length > 50 * 1024
+            ? await compute(decode, bytes)
+            : decode(bytes);
       }
       return bytes;
     } catch (e) {
       if (e is FileSystemException && e.message.contains('rotated')) {
-        return '[Payload expired due to file rotation]';
+        return PayloadFailure.expired;
       }
-      return '[Error loading payload: $e]';
+      return PayloadFailure.unavailable;
     }
   }
 
@@ -621,6 +746,9 @@ class RealtimeStore {
     if (_isDisposed) return const RealtimeFrameCounts();
     return _liveCountsBySession[sessionId] ?? const RealtimeFrameCounts();
   }
+
+  bool isClosed(String id) => _closedSessions.contains(id);
+  void markSessionOpen(String id) => _closedSessions.remove(id);
 
   /// Marks [sessionId] as closed, prioritizing its frames for eviction under memory pressure.
   void markSessionClosed(String sessionId) {

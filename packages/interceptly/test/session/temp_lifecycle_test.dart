@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -54,7 +56,7 @@ void main() {
   group('temp file lifecycle', () {
     test('WriterIsolate.dispose while busy still deletes the temp file',
         () async {
-      final writer = WriterIsolate(const InterceptlySettings(
+      final writer = WriterIsolate(const EngineSettings(
         bodyOffloadThreshold: 1,
         maxBodyBytes: 0,
       ));
@@ -138,7 +140,7 @@ void main() {
 
     test('WriterIsolate with persistToDisk: false keeps bodies in memory',
         () async {
-      final writer = WriterIsolate(const InterceptlySettings(
+      final writer = WriterIsolate(const EngineSettings(
         bodyOffloadThreshold: 10,
         maxBodyBytes: 0,
         persistToDisk: false,
@@ -164,7 +166,7 @@ void main() {
     test(
         'WriterIsolate does not offload to disk when request and response have no payload bytes',
         () async {
-      final writer = WriterIsolate(const InterceptlySettings(
+      final writer = WriterIsolate(const EngineSettings(
         bodyOffloadThreshold: 10,
         maxBodyBytes: 0,
         persistToDisk: true,

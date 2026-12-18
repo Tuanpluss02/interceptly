@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,16 @@ void main() {
   const binPath = 'bin/interceptly_mcp.dart';
 
   group('CLI Executable', () {
+    test('closing stdin before initialize exits without a signal', () async {
+      final process = await Process.start('dart', [binPath]);
+      addTearDown(() => process.kill());
+      final output = process.stdout.drain<void>();
+      final errors = process.stderr.drain<void>();
+      await process.stdin.close();
+      expect(await process.exitCode.timeout(const Duration(seconds: 10)), 0);
+      await Future.wait([output, errors]);
+    });
+
     test('--help displays usage and exits with 0', () async {
       final result = await Process.run('dart', [binPath, '--help']);
 
@@ -39,17 +50,22 @@ void main() {
     });
 
     test(
-      'zone specification routes print to stderr instead of stdout',
+      'stdout stays JSON-only and closing stdin ends an initialized session',
       () async {
         final process = await Process.start('dart', [binPath]);
 
+        addTearDown(() => process.kill());
+        final initialized = Completer<void>();
         final stderrLines = <String>[];
         final stdoutLines = <String>[];
 
         process.stdout
             .transform(utf8.decoder)
             .transform(const LineSplitter())
-            .listen(stdoutLines.add);
+            .listen((line) {
+              stdoutLines.add(line);
+              if (!initialized.isCompleted) initialized.complete();
+            });
         process.stderr
             .transform(utf8.decoder)
             .transform(const LineSplitter())
@@ -68,9 +84,10 @@ void main() {
 
         process.stdin.writeln(initRequest);
 
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        process.kill();
-        await process.exitCode;
+        await initialized.future.timeout(const Duration(seconds: 10));
+        expect(jsonDecode(stdoutLines.first), containsPair('id', 1));
+        await process.stdin.close();
+        expect(await process.exitCode.timeout(const Duration(seconds: 5)), 0);
 
         for (final line in stdoutLines) {
           expect(
