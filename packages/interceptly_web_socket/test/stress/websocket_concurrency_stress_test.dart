@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,7 +154,7 @@ void main() {
         await Interceptly.resetForTesting();
         final session = InterceptlyEngine.instance;
         session.configure(
-          const InterceptlySettings(
+          const EngineSettings(
             maxFramesPerSession: 1500,
             maxTotalRealtimeFrames: 15000,
           ),
@@ -405,7 +407,7 @@ void main() {
 
         const maxTotalRealtimeFrames = 400;
         session.configure(
-          const InterceptlySettings(
+          const EngineSettings(
             maxFramesPerSession: 200,
             maxTotalRealtimeFrames: maxTotalRealtimeFrames,
             realtimeBodyOffloadThreshold: 32 * 1024,
@@ -417,6 +419,7 @@ void main() {
           await Interceptly.resetForTesting();
         });
 
+        await session.initialize();
         const closedCount = 15;
         const activeCount = 25;
 
@@ -618,7 +621,9 @@ void main() {
 
         await activeIncomingCompleter.future;
         await pumpEventQueue();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await session
+            .flushRealtimeWrites()
+            .timeout(const Duration(seconds: 10));
 
         var countedAcrossBuffers = 0;
         for (var c = 0; c < closedCount; c++) {
