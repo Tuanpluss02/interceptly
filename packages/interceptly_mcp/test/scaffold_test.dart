@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 void main() {
   group('interceptly_mcp scaffold', () {
     test('exports expected version constants', () {
-      expect(packageVersion, '1.0.0');
+      expect(packageVersion, '1.0.3');
       expect(minCompatibleExtensionApiVersion, 1);
       expect(maxCompatibleExtensionApiVersion, 1);
     });
