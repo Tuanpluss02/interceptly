@@ -15,6 +15,8 @@ import 'package:interceptly/src/ui/search/master_search_controller.dart';
 import 'package:interceptly/src/engine/memory_index.dart';
 import 'package:interceptly/src/ui/widgets/json_viewer/json_viewer.dart';
 
+import '../helpers/pump_isolate.dart';
+
 Uint8List _packBody({
   String? requestBody,
   String? responseBody,
@@ -283,7 +285,8 @@ void main() {
         ),
       );
 
-      await tester.pumpAndSettle();
+      await pumpIsolate(tester);
+      expect(find.textContaining('key_0', findRichText: true), findsOneWidget);
 
       final listViews = find.byType(ListView);
       expect(listViews, findsAtLeastNWidgets(1));

@@ -1,3 +1,13 @@
+## 2.4.0
+
+- **Breaking** — `InterceptlySettings` and `copyWith` retain only `maxEntries`, `maxBodyBytes`, `maxFramesPerSession` and `shouldCapture`. Remove other named arguments before upgrading.
+- **Release migration** — Guard `Interceptly.init`, headless `initialize()` and adapter setup with your build flag. Initialization now enables release capture. Temporary disk storage is automatic and memory-only mode is no longer available.
+- Store large payloads in bounded segments. Detail previews follow `maxBodyBytes` up to 10 MiB. Render large JSON collections on demand.
+- Keep payload addresses unique across writer restarts. Mark dropped captures and incomplete bodies explicitly.
+- Preserve JSON search navigation across long strings and literal keys containing dots or brackets.
+- List realtime messages newest first. Prevent sends on closed connections and preserve drafts on failure.
+- Preserve duplicate query parameters, request methods and truncation warnings when editing requests. Reconcile search and selection when traffic changes.
+
 ## 2.3.3
 
  - **FIX**(interceptly): close failed replays and block unspecified IPv6 destinations. ([b74b9c24](https://github.com/Tuanpluss02/interceptly/commit/b74b9c246cfcd2ccfb4b60bcfcfa15bebdf787ed))

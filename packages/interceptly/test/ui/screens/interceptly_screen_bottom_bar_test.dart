@@ -44,7 +44,7 @@ void main() {
     testWidgets(
         'renders NavigationBar with REST and Realtime tabs when isRealtimeActive is true',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -98,7 +98,7 @@ void main() {
     testWidgets(
         'tab switching alternates between REST requests and WebSocket connections',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
       engine.recordPending(
         id: 'req_tab_1',
         method: 'GET',
@@ -133,7 +133,7 @@ void main() {
 
     testWidgets('realtime tab shows RealtimeListTab without search field',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -151,7 +151,7 @@ void main() {
 
     testWidgets('persists selected tab index across screen dismiss and re-open',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
 
       await tester.pumpWidget(
         MaterialApp(

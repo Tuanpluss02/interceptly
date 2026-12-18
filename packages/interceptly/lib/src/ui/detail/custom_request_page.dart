@@ -9,12 +9,28 @@ class _KeyValuePair {
     required String key,
     required String value,
     required this.enabled,
-  })  : keyController = TextEditingController(text: key),
+    this.original,
+  })  : keyControllerInitial = key,
+        valueControllerInitial = value,
+        keyController = TextEditingController(text: key),
         valueController = TextEditingController(text: value);
 
   final TextEditingController keyController;
   final TextEditingController valueController;
   bool enabled;
+  final String? original;
+
+  String get encoded {
+    if (original != null &&
+        key == keyControllerInitial &&
+        value == valueControllerInitial) {
+      return original!;
+    }
+    return '${Uri.encodeQueryComponent(key)}=${Uri.encodeQueryComponent(value)}';
+  }
+
+  final String keyControllerInitial;
+  final String valueControllerInitial;
 
   String get key => keyController.text;
   String get value => valueController.text;
@@ -119,18 +135,22 @@ class _CustomRequestPageState extends State<CustomRequestPage>
 
   List<_KeyValuePair> _parseQueryParams(String raw) {
     final pairs = <_KeyValuePair>[];
-    for (final line in raw.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) continue;
-      final idx = trimmed.indexOf('=');
-      if (idx <= 0) {
-        pairs.add(_KeyValuePair(key: trimmed, value: '', enabled: true));
-        continue;
+    if (raw.isEmpty) return pairs;
+    for (final part in raw.split('&')) {
+      final i = part.indexOf('=');
+      String decode(String input) {
+        try {
+          return Uri.decodeQueryComponent(input);
+        } on FormatException {
+          return input;
+        }
       }
-      final key = trimmed.substring(0, idx).trim();
-      final value = trimmed.substring(idx + 1).trim();
-      if (key.isEmpty) continue;
-      pairs.add(_KeyValuePair(key: key, value: value, enabled: true));
+
+      pairs.add(_KeyValuePair(
+          key: decode(i < 0 ? part : part.substring(0, i)),
+          value: i < 0 ? '' : decode(part.substring(i + 1)),
+          original: part,
+          enabled: true));
     }
     return pairs;
   }
@@ -203,22 +223,21 @@ class _CustomRequestPageState extends State<CustomRequestPage>
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 110,
+                        width: 144,
                         child: DropdownButtonFormField<String>(
-                          initialValue:
-                              _methods.contains(_methodController.text)
-                                  ? _methodController.text
-                                  : 'GET',
+                          initialValue: _methodController.text,
+                          isExpanded: true,
                           dropdownColor: InterceptlyTheme.surfaceContainer,
                           style: InterceptlyTheme.typography.bodyMediumRegular
                               .copyWith(color: InterceptlyTheme.textPrimary),
                           iconEnabledColor: InterceptlyTheme.textSecondary,
-                          items: _methods
+                          items: {..._methods, widget.initialMethod}
                               .map(
                                 (m) => DropdownMenuItem<String>(
                                   value: m,
                                   child: Text(
                                     m,
+                                    overflow: TextOverflow.ellipsis,
                                     style: InterceptlyTheme
                                         .typography.bodyMediumRegular
                                         .copyWith(
@@ -392,12 +411,6 @@ class _CustomRequestPageState extends State<CustomRequestPage>
                           ),
                         ),
                         onPressed: () {
-                          final currentQueryMap = <String, String>{};
-                          for (final param in _params.where((p) => p.enabled)) {
-                            if (param.key.isNotEmpty) {
-                              currentQueryMap[param.key] = param.value;
-                            }
-                          }
                           final currentHeadersMap = <String, String>{};
                           for (final header
                               in _headers.where((h) => h.enabled)) {
@@ -407,7 +420,6 @@ class _CustomRequestPageState extends State<CustomRequestPage>
                           }
                           final currentFullUrl = _composeUrl(
                             _baseUrlController.text.trim(),
-                            currentQueryMap,
                           );
 
                           Navigator.pop(
@@ -847,12 +859,18 @@ class _CustomRequestPageState extends State<CustomRequestPage>
     );
   }
 
-  String _composeUrl(String baseUrl, Map<String, String> queryParams) {
+  String _composeUrl(String baseUrl) {
     final uri = Uri.tryParse(baseUrl);
     if (uri == null) return baseUrl;
-    return uri
-        .replace(queryParameters: queryParams.isEmpty ? null : queryParams)
-        .toString();
+    final parts = [
+      if (uri.query.isNotEmpty) uri.query,
+      for (final param in _params)
+        if (param.enabled && (param.key.isNotEmpty || param.original != null))
+          param.encoded,
+    ];
+    return parts.isEmpty
+        ? baseUrl
+        : uri.replace(query: parts.join('&')).toString();
   }
 
   String? _validateJsonBody(String raw) {

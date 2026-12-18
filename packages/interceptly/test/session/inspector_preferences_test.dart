@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/src/engine/interceptly_engine.dart';
-import 'package:interceptly/src/model/interceptly_settings.dart';
 import 'package:interceptly/src/model/network_protocol.dart';
 import 'package:interceptly/src/ui/scope/interceptly_scope.dart';
 import 'package:interceptly/src/ui/settings/inspector_preferences.dart';
@@ -69,11 +68,10 @@ void main() {
       InterceptlyPreferences.resetSharedForTesting();
     });
 
-    test('ScopeController initializes urlDecodeEnabled from engine settings',
-        () {
+    test('ScopeController preserves the shared URL decoding preference', () {
       final engine = InterceptlyEngine();
       addTearDown(engine.dispose);
-      engine.configure(const InterceptlySettings(urlDecodeEnabled: false));
+      InterceptlyPreferences.shared.setUrlDecodeEnabled(false);
 
       final controller = InterceptlyScopeController(engine: engine);
       addTearDown(controller.dispose);

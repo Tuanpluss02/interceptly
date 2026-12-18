@@ -29,7 +29,7 @@ Interceptly is structured as a monorepo managed with [Melos](https://melos.inver
 
 ### Prerequisites
 
-- **Flutter SDK**: `>= 3.24.0` (matching `.fvmrc`: `3.41.4`)
+- **Flutter SDK**: `>= 3.24.0` (matching `.fvmrc`: `3.47.8`)
 - **Dart SDK**: `>= 3.5.0 < 4.0.0`
 - **Melos**: Version 6.x or newer
 

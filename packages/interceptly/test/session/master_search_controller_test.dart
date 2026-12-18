@@ -313,6 +313,25 @@ void main() {
   });
 
   group('MasterSearchController: Phase 3 File-Backed Body Search', () {
+    test('finds a new disk payload after search has started', () async {
+      await controller.start(
+          query: 'delta_target', allEntries: [], filePath: tempFilePath);
+      final (offset, length) = await bodyStore
+          .append(_createPackedBody(responseBody: 'delta_target'));
+      controller.updateOrAddEntry(
+          _buildEntry(
+              id: 'later',
+              bodyLocation: BodyLocation.file,
+              fileOffset: offset,
+              fileLength: length),
+          filePath: tempFilePath);
+      while (controller.pendingAsyncEntryCount > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(controller.results!.single.id, 'later');
+      expect(controller.getScopes('later'), contains(SearchMatchScope.body));
+    });
+
     test('Matches file-backed request and response bodies from disk', () async {
       final packed1 = _createPackedBody(
         requestBody: '{"action": "submit_order", "secretCode": "ALPHA_42"}',

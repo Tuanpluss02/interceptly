@@ -163,8 +163,8 @@ void main() {
 
 **Release builds disable capture and skip inspector setup by default.** If the
 user wants inspection in an internal release flavor, include that flavor in
-`interceptlyEnabled` and pass its flag as `allowInRelease` in
-`InterceptlySettings`. Use the same `interceptlyEnabled` condition when
+`interceptlyEnabled`. In 2.4.0, calling `init` or the headless `initialize()`
+opts into release capture. Use the same `interceptlyEnabled` condition when
 attaching adapters. Keep the release opt-in disabled in production.
 
 ## 5. Attach adapters
@@ -382,7 +382,7 @@ claude mcp add -s project interceptly -- dart pub global run interceptly_mcp
 ## 9. Troubleshooting
 
 - If a QA release shows no inspector or traffic, check that its build flag enables
-  the `init` call and adapter attachment, and that `settings.allowInRelease` is true.
+  the `init` call and adapter attachment.
 - Floating button disappears after navigation: `navigatorObservers` is missing.
 - iOS build fails on deployment target: set `platform :ios, '15.0'` in the
   Podfile and the Xcode deployment target.

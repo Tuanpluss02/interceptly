@@ -125,7 +125,7 @@ void main() {
     testWidgets(
         'FilterPanel opened from NetworkTab does not show realtime-only domain',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
       engine.recordPending(
         id: 'req_1',
         method: 'GET',
@@ -167,7 +167,7 @@ void main() {
     testWidgets(
         'RealtimeListTab is not filtered by REST domain or method filter',
         (tester) async {
-      engine.configure(const InterceptlySettings(enableRealtime: true));
+      engine.markRealtimeActive();
       engine.recordPending(
         id: 'req_1',
         method: 'GET',

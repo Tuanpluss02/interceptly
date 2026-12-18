@@ -72,7 +72,7 @@ void main() {
             id: 'frame_$i',
             sessionId: 'ws_debounce_test',
             direction: FrameDirection.incoming,
-            text: i == 3 ? 'needle_special_payload' : 'regular_message_$i',
+            text: i == 8 ? 'needle_special_payload' : 'regular_message_$i',
           ),
         );
       }
@@ -94,7 +94,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('regular_message_0'), findsOneWidget);
+      expect(find.textContaining('regular_message_9'), findsOneWidget);
       expect(find.textContaining('needle_special_payload'), findsOneWidget);
 
       final searchField = find.byWidgetPredicate(
@@ -106,7 +106,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(
-        find.textContaining('regular_message_0'),
+        find.textContaining('regular_message_9'),
         findsOneWidget,
         reason:
             'At 50ms, search query should not filter yet due to 150-200ms debounce',
@@ -116,7 +116,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('needle_special_payload'), findsOneWidget);
-      expect(find.textContaining('regular_message_0'), findsNothing);
+      expect(find.textContaining('regular_message_9'), findsNothing);
     });
 
     test(

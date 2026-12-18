@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
 
@@ -257,17 +259,17 @@ void main() {
 
   group('InterceptlySettings maxFramesPerSession', () {
     test('default value is 1000', () {
-      const settings = InterceptlySettings();
+      const settings = EngineSettings();
       expect(settings.maxFramesPerSession, 1000);
     });
 
     test('custom value via constructor', () {
-      const settings = InterceptlySettings(maxFramesPerSession: 250);
+      const settings = EngineSettings(maxFramesPerSession: 250);
       expect(settings.maxFramesPerSession, 250);
     });
 
     test('copyWith updates maxFramesPerSession', () {
-      const settings = InterceptlySettings();
+      const settings = EngineSettings();
       final updated = settings.copyWith(maxFramesPerSession: 500);
       expect(updated.maxFramesPerSession, 500);
       expect(updated.maxEntries, settings.maxEntries);
@@ -275,7 +277,7 @@ void main() {
     });
 
     test('copyWith preserves maxFramesPerSession when null', () {
-      const settings = InterceptlySettings(maxFramesPerSession: 750);
+      const settings = EngineSettings(maxFramesPerSession: 750);
       final updated = settings.copyWith(maxEntries: 100);
       expect(updated.maxFramesPerSession, 750);
       expect(updated.maxEntries, 100);

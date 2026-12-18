@@ -98,6 +98,9 @@ class _RealtimeListTabState extends State<RealtimeListTab> {
     final scope = InterceptlyScope.of(context);
 
     final entries = scope.realtimeEntries;
+    if (_displayUrlCache.length > entries.length) {
+      _displayUrlCache.removeWhere((id, _) => scope.byId(id) == null);
+    }
 
     if (entries.isEmpty) {
       return const Center(

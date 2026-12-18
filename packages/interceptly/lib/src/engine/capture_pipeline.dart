@@ -20,18 +20,28 @@ class CapturePipeline {
   CapturePipeline({
     required InterceptlySettings settings,
     required String sessionId,
+    this.inlineBytes,
     required void Function(IndexEntry entry) onEntryReady,
     void Function(String id)? onEntryReceived,
+    this.onDropped,
   })  : _settings = settings,
         _sessionId = sessionId,
         _onEntryReady = onEntryReady,
         _onEntryReceived = onEntryReceived,
         _writerIsolate = WriterIsolate(settings),
-        _preInitQueue = BoundedEventQueue(maxSize: settings.maxQueuedEvents);
+        _preInitQueue =
+            BoundedEventQueue(maxSize: settings.policy.maxQueuedEvents);
 
   final String _sessionId;
+  final int Function()? inlineBytes;
+  static const _inlineBudget = 12 * 1024 * 1024;
   final void Function(IndexEntry entry) _onEntryReady;
   final void Function(String id)? _onEntryReceived;
+  final void Function(String id)? onDropped;
+  void _drop(String id) {
+    _onEntryReceived?.call(id);
+    onDropped?.call(id);
+  }
 
   InterceptlySettings _settings;
 
@@ -108,7 +118,7 @@ class CapturePipeline {
   void updateSettings(InterceptlySettings newSettings) {
     _settings = newSettings;
     _writerIsolate.updateSettings(newSettings);
-    _preInitQueue.updateMaxSize(newSettings.maxQueuedEvents);
+    _preInitQueue.updateMaxSize(newSettings.policy.maxQueuedEvents);
   }
 
   /// Initializes disk storage and boots the background writer isolate.
@@ -124,7 +134,7 @@ class CapturePipeline {
     try {
       final String dirPath;
       final fileName = 'interceptly_${_sessionId}_session.tmp';
-      if (_settings.persistToDisk) {
+      if (_settings.policy.persistToDisk) {
         final dir = await getTemporaryDirectory();
         if (_isDisposed) return;
         dirPath = dir.path;
@@ -196,6 +206,14 @@ class CapturePipeline {
       capture,
       maxBodyBytes: _settings.maxBodyBytes,
     );
+    _publish(entry);
+  }
+
+  void _publish(IndexEntry entry) {
+    if (_settings.policy.persistToDisk) {
+      final remaining = _inlineBudget - (inlineBytes?.call() ?? 0);
+      entry = entry.boundFallback(remaining);
+    }
     _onEntryReady(entry);
   }
 
@@ -209,7 +227,7 @@ class CapturePipeline {
 
     _droppedCount += _inFlight;
     for (final id in _sentGenerations.keys) {
-      _onEntryReceived?.call(id);
+      _drop(id);
     }
     _inFlight = 0;
     _inFlightBytes = 0;
@@ -285,7 +303,7 @@ class CapturePipeline {
     if (!_initialized) {
       final evicted = _preInitQueue.add(capture);
       if (evicted != null) {
-        _onEntryReceived?.call(evicted.id);
+        _drop(evicted.id);
       }
       initialize();
       return;
@@ -294,7 +312,7 @@ class CapturePipeline {
     if (_isRespawning || !_writerIsolate.isReady) {
       final evicted = _preInitQueue.add(capture);
       if (evicted != null) {
-        _onEntryReceived?.call(evicted.id);
+        _drop(evicted.id);
       }
       return;
     }
@@ -307,10 +325,10 @@ class CapturePipeline {
     if (captureGen != _generation) {
       return;
     }
-    if (_inFlight >= _settings.maxQueuedEvents ||
+    if (_inFlight >= _settings.policy.maxQueuedEvents ||
         _inFlightBytes >= maxInFlightBytes) {
       _droppedCount++;
-      _onEntryReceived?.call(capture.id);
+      _drop(capture.id);
       return;
     }
     final captureBytes = _computeCaptureBytes(capture);
@@ -319,7 +337,10 @@ class CapturePipeline {
     _sentBytes[capture.id] = captureBytes;
     _sentGenerations[capture.id] = captureGen;
 
-    final sent = _writerIsolate.send(capture);
+    // Reserve in-flight bytes too, so a burst does not all see the same free space.
+    final sent = _writerIsolate.send(capture,
+        preferDisk:
+            (inlineBytes?.call() ?? 0) + _inFlightBytes > _inlineBudget);
     if (!sent) {
       _inFlight--;
       final rem = _inFlightBytes - captureBytes;
@@ -328,7 +349,7 @@ class CapturePipeline {
       _sentGenerations.remove(capture.id);
       final evicted = _preInitQueue.add(capture);
       if (evicted != null) {
-        _onEntryReceived?.call(evicted.id);
+        _drop(evicted.id);
       }
     }
   }
@@ -356,7 +377,7 @@ class CapturePipeline {
     if (sentGeneration != _generation) {
       return;
     }
-    _onEntryReady(entry);
+    _publish(entry);
   }
 
   /// Clears queued and in-flight items, fencing stale entries by generation.

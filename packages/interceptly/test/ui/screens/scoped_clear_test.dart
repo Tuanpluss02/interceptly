@@ -15,9 +15,7 @@ void main() {
 
     setUp(() async {
       await Interceptly.resetForTesting();
-      engine = InterceptlyEngine(
-        settings: const InterceptlySettings(enableRealtime: true),
-      );
+      engine = InterceptlyEngine()..markRealtimeActive();
       controller = InterceptlyScopeController(engine: engine);
       engine.recordPending(
         id: 'req_1',

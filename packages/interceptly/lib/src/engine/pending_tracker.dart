@@ -45,7 +45,7 @@ class PendingTracker {
     final inlineRequestBody = BodyDecodeService.truncate(
       requestBodyBytes,
       settings.maxBodyBytes,
-      settings.previewTruncationBytes,
+      settings.policy.previewTruncationBytes,
     );
     final requestSize = requestBodyBytes?.length ?? 0;
     final requestTruncation = pendingRequestTruncation(

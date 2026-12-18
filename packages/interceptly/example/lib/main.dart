@@ -24,7 +24,6 @@ void main() async {
     navigatorKey: appNavigatorKey,
     settings: InterceptlySettings(
       maxBodyBytes: 50 * 1024 * 1024,
-      maxUiPreviewBytes: 50 * 1024 * 1024,
       shouldCapture: (url) => !url.contains('/analytics'),
     ),
   );

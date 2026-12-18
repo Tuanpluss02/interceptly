@@ -31,30 +31,47 @@ import 'search_service.dart';
 @internal
 class InterceptlyEngine extends ChangeNotifier {
   /// Creates an interceptly engine configured with [settings].
-  InterceptlyEngine({InterceptlySettings? settings})
-      : _settings = settings ?? _defaultSettings,
+  InterceptlyEngine(
+      {InterceptlySettings? settings, bool releaseMode = kReleaseMode})
+      : _releaseMode = releaseMode,
+        _settings = settings ?? _defaultSettings,
         engineId = _generateEngineId() {
     _memoryIndex = MemoryIndex(maxEntries: _settings.maxEntries);
     _pendingTracker = PendingTracker(
-      timeoutDuration: _settings.pendingTimeout,
+      timeoutDuration: _settings.policy.pendingTimeout,
       memoryIndex: _memoryIndex,
       onTimeout: _onPendingTimeout,
     );
     _capturePipeline = CapturePipeline(
       settings: _settings,
       sessionId: engineId,
+      inlineBytes: () => _memoryIndex.inlineBytes,
       onEntryReady: _onCaptureReady,
       onEntryReceived: _pendingTracker.cancel,
+      onDropped: (id) {
+        final entry = _memoryIndex.byId(id);
+        if (entry == null ||
+            entry.isRealtime ||
+            entry.hasError ||
+            entry.statusCode != 0) {
+          return;
+        }
+        _onCaptureReady(entry.copyWith(
+            hasError: true,
+            errorType: 'CaptureDropped',
+            errorMessage:
+                'Inspector dropped the capture. The network result is unknown.'));
+      },
     );
     _realtimeStore = RealtimeStore(
       maxFramesPerSession: _settings.maxFramesPerSession,
-      maxTotalRealtimeFrames: _settings.maxTotalRealtimeFrames,
+      maxTotalRealtimeFrames: _settings.policy.maxTotalRealtimeFrames,
       onThrottledBatch: notifyListeners,
     );
     _detailLoader = DetailLoader(
       memoryIndex: _memoryIndex,
       tempFilePathProvider: () => _capturePipeline.tempFilePath,
-      maxUiPreviewBytesProvider: () => _settings.maxUiPreviewBytes,
+      maxUiPreviewBytesProvider: () => _settings.policy.maxUiPreviewBytes,
       fileRotationCountProvider: () => _capturePipeline.fileRotationCount,
     );
   }
@@ -68,15 +85,10 @@ class InterceptlyEngine extends ChangeNotifier {
     return '${time}_$seq';
   }
 
-  /// Release-guard decision shared by the engine gates and tests.
-  ///
-  /// Returns `false` only when [isReleaseMode] is true and the caller has
-  /// not opted in via [InterceptlySettings.allowInRelease].
-  static bool shouldEnableCapture({
-    required bool isReleaseMode,
-    required InterceptlySettings settings,
-  }) =>
-      !(isReleaseMode && !settings.allowInRelease);
+  // Only an explicit init (including headless initialization) opts into release capture.
+  final bool _releaseMode;
+  bool _initializedByApp = false;
+  bool get capturePermitted => !_releaseMode || _initializedByApp;
 
   static InterceptlyEngine? _instance;
 
@@ -128,13 +140,7 @@ class InterceptlyEngine extends ChangeNotifier {
   List<IndexEntry> get recentChangedEntries =>
       List.unmodifiable(_recentChangedEntries);
 
-  bool get isEnabled =>
-      !_isDisposed &&
-      _enabled &&
-      shouldEnableCapture(
-        isReleaseMode: kReleaseMode,
-        settings: _settings,
-      );
+  bool get isEnabled => !_isDisposed && _enabled && capturePermitted;
 
   int get droppedCount => _capturePipeline.droppedCount;
 
@@ -145,9 +151,6 @@ class InterceptlyEngine extends ChangeNotifier {
   bool _realtimeExplicitlyEnabled = false;
 
   bool get isRealtimeActive {
-    if (_settings.enableRealtime != null) {
-      return _settings.enableRealtime!;
-    }
     return _realtimeExplicitlyEnabled ||
         _memoryIndex.entries.any((e) => e.isRealtime);
   }
@@ -184,10 +187,10 @@ class InterceptlyEngine extends ChangeNotifier {
   void _applySettings(InterceptlySettings newSettings) {
     _settings = newSettings;
     _capturePipeline.updateSettings(newSettings);
-    _pendingTracker.updateTimeout(newSettings.pendingTimeout);
+    _pendingTracker.updateTimeout(newSettings.policy.pendingTimeout);
     _realtimeStore.updateMaxFramesPerSession(newSettings.maxFramesPerSession);
     _realtimeStore.updateGlobalCapacity(
-      maxTotalFrames: newSettings.maxTotalRealtimeFrames,
+      maxTotalFrames: newSettings.policy.maxTotalRealtimeFrames,
     );
     _memoryIndex.updateMaxEntries(newSettings.maxEntries);
     notifyListeners();
@@ -197,22 +200,12 @@ class InterceptlyEngine extends ChangeNotifier {
   void configure(InterceptlySettings newSettings) =>
       _applySettings(newSettings);
 
-  /// Initializes background workers and disk storage.
-  ///
-  /// Worker creation is gated by release permission, not by the user's pause
-  /// intent: a paused debug/profile engine may still be initialized
-  /// explicitly, while a denied release engine must not create files or
-  /// isolates. Repeating the call after opt-in retries initialization.
+  /// Explicitly opts into capture without overriding a pause.
   Future<void> initialize() async {
-    if (_isDisposed ||
-        !shouldEnableCapture(
-          isReleaseMode: kReleaseMode,
-          settings: _settings,
-        )) {
-      return;
-    }
+    if (_isDisposed) return;
+    _initializedByApp = true;
     await _capturePipeline.initialize();
-    if (_settings.persistToDisk) {
+    if (_settings.policy.persistToDisk) {
       await _realtimeStore.ensureDiskStorageInitialized(
         persistToDisk: true,
         engineId: engineId,
@@ -263,7 +256,7 @@ class InterceptlyEngine extends ChangeNotifier {
   /// Enables traffic capture intent.
   ///
   /// This never grants release permission: [isEnabled] still composes the
-  /// intent with [shouldEnableCapture]. In a denied release build the call
+  /// intent with [capturePermitted]. In a denied release build the call
   /// records the intent for a later opt-in but captures nothing.
   void enable() {
     if (_isDisposed || _enabled) return;
@@ -416,20 +409,31 @@ class InterceptlyEngine extends ChangeNotifier {
           requestHeaders: activeSession.headers,
         );
       }
-    } else if (_settings.shouldCapture != null) {
+    } else {
       final entry = _memoryIndex.byId(frame.sessionId);
-      if (entry == null) return Future<void>.value();
+      if (_realtimeStore.isClosed(frame.sessionId) ||
+          (entry != null && entry.isRealtime && entry.statusCode != 0) ||
+          (entry == null && _settings.shouldCapture != null)) {
+        return Future<void>.value();
+      }
     }
     return _realtimeStore.recordFrame(
       frame,
-      persistToDisk: _settings.persistToDisk,
-      offloadThreshold: _settings.realtimeBodyOffloadThreshold,
+      persistToDisk: _settings.policy.persistToDisk,
+      offloadThreshold: _settings.policy.realtimeBodyOffloadThreshold,
       engineId: engineId,
     );
   }
 
+  /// Waits for the realtime disk queue so tests can inspect final frame locations.
+  @visibleForTesting
+  Future<void> flushRealtimeWrites() => _realtimeStore.bodyStore.flush();
+
   /// Loads full payload for [frame] asynchronously from disk or memory.
-  Future<dynamic> loadRealtimePayload(RealtimeFrame frame) =>
+  Future<Object> loadRealtimePreview(RealtimeFrame frame, int limit) =>
+      _realtimeStore.loadPayload(frame, previewLimit: limit);
+
+  Future<Object> loadRealtimePayload(RealtimeFrame frame) =>
       _realtimeStore.loadPayload(frame);
 
   List<RealtimeFrame> getRealtimeFrames(String sessionId) =>
@@ -478,6 +482,7 @@ class InterceptlyEngine extends ChangeNotifier {
       _activeRealtimeSessions.remove(_activeRealtimeSessions.keys.first);
     }
     _activeRealtimeSessions[id] = active;
+    _realtimeStore.markSessionOpen(id);
     if (!isCaptured) {
       return;
     }
@@ -490,6 +495,8 @@ class InterceptlyEngine extends ChangeNotifier {
       requestHeaders: active.headers,
     );
   }
+
+  void reopenStandaloneSession(String id) => _realtimeStore.markSessionOpen(id);
 
   /// Records closing of an active realtime connection with close code and reason.
   void closeRealtimeConnection(

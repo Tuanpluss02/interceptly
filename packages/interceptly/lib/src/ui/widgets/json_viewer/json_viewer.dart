@@ -37,6 +37,9 @@ class JsonViewer extends StatefulWidget {
   /// Optional search term to highlight in rendered nodes.
   final String? searchQuery;
 
+  /// Reads the original body when only a preview is rendered.
+  final Future<String?> Function()? copySource;
+
   /// Global match index offset for coordinated tab search navigation.
   final int matchOffset;
 
@@ -56,6 +59,7 @@ class JsonViewer extends StatefulWidget {
     super.key,
     required this.data,
     this.searchQuery,
+    this.copySource,
     this.matchOffset = 0,
     this.activeGlobalIndex,
     this.scrollTrigger,
@@ -110,6 +114,8 @@ class _JsonViewerState extends State<JsonViewer> {
   double _memoLineNumberWidth = 0;
 
   int _memoMaxChars = 0;
+  int? _estimatedLines;
+  int? _activeLine;
 
   Map<String, int>? _memoMatchCounts;
 
@@ -125,6 +131,7 @@ class _JsonViewerState extends State<JsonViewer> {
 
   Expando<int>? _lineCountMemo;
 
+  bool _layoutFailed = false;
   bool _isComputingLarge = false;
   Object? _inFlightData;
   String? _inFlightQuery;
@@ -154,18 +161,35 @@ class _JsonViewerState extends State<JsonViewer> {
       _expansion.resetSearch();
       _scroll.resetLastScrolled(query: widget.searchQuery);
     } else if (widget.activeGlobalIndex != oldWidget.activeGlobalIndex) {
-      _expansion.clearSearchAutoExpanded();
       _scroll.resetLastScrolled(query: widget.searchQuery);
+      final lines = _memoLines;
+      final row = _activeLine;
+      final next = widget.activeGlobalIndex;
+      if (!_layoutFailed &&
+          !_isComputingLarge &&
+          lines != null &&
+          row != null &&
+          next != null &&
+          identical(widget.data, oldWidget.data) &&
+          widget.matchOffset == oldWidget.matchOffset &&
+          JsonLineFlattener.moveWithinRow(lines, row, next)) {
+        _memoActiveGlobalIndex = next;
+        return;
+      }
+      _expansion.clearSearchAutoExpanded();
     }
     if (!identical(widget.data, oldWidget.data)) {
       _lineCountMemo = null;
+      _estimatedLines = null;
       _expansion.clear();
     }
     if (!identical(widget.data, oldWidget.data) ||
         widget.searchQuery != oldWidget.searchQuery ||
         widget.matchOffset != oldWidget.matchOffset ||
         widget.activeGlobalIndex != oldWidget.activeGlobalIndex) {
-      _memoLines = null;
+      _layoutFailed = false;
+      if (!identical(widget.data, oldWidget.data)) _memoLines = null;
+      _activeLine = null;
       _isComputingLarge = false;
       _inFlightData = null;
       _inFlightQuery = null;
@@ -191,10 +215,19 @@ class _JsonViewerState extends State<JsonViewer> {
   /// interactive and keep their scroll position instead of dropping to a
   /// loading state while the whole document is rebuilt. Falls back to a full
   /// rebuild when the subtree cannot be replaced safely.
-  void _toggleNode(String path, int childCount) {
+  void _toggleNode(String path, int childCount, int index) {
     setState(() {
       _expansion.toggle(path, childCount);
-      if (!_replaceToggledNode(path)) {
+      // Keep the current viewport while a wide branch is being laid out.
+      // A second tap supersedes the in-flight generation.
+      if (_isComputingLarge ||
+          childCount > JsonLineFlattener.isolateThreshold) {
+        _startAsyncFlatten(
+            effectiveQuery: _isComputingLarge ? _inFlightQuery : _memoQuery,
+            brightness: InterceptlyTheme.brightness,
+            analysisMatchCounts: _isComputingLarge ? null : _memoMatchCounts,
+            knownLineCount: _estimatedLines!);
+      } else if (!_replaceToggledNode(path, index)) {
         _memoLines = null;
       }
     });
@@ -205,21 +238,32 @@ class _JsonViewerState extends State<JsonViewer> {
   /// Returns `false` without touching the lines when a background flatten is
   /// in flight (its result would overwrite the change), or when [path] does
   /// not address exactly one node.
-  bool _replaceToggledNode(String path) {
+  bool _replaceToggledNode(String path, int headerIndex) {
     final lines = _memoLines;
     if (lines == null || _isComputingLarge) return false;
 
-    final headerIndex = lines.indexWhere((l) => l.collapsible?.path == path);
-    if (headerIndex < 0) return false;
+    if (headerIndex >= lines.length ||
+        lines[headerIndex].collapsible?.path != path) {
+      return false;
+    }
     final header = lines[headerIndex];
     final info = header.collapsible!;
 
+    final node = JsonLineFlattener.locateNode(widget.data, path, escaped: true);
+    if (node == null) return false;
+    if ((_estimatedLines ?? 0) > JsonLineFlattener.isolateThreshold &&
+        JsonLineFlattener.estimateLines(node.value) >
+            JsonLineFlattener.isolateThreshold) {
+      _startAsyncFlatten(
+          effectiveQuery: _memoQuery,
+          brightness: InterceptlyTheme.brightness,
+          analysisMatchCounts: _memoMatchCounts,
+          knownLineCount: _estimatedLines!);
+      return true;
+    }
     final lastIndex =
         info.isExpanded ? _closingLineIndex(lines, headerIndex) : headerIndex;
     if (lastIndex == null) return false;
-
-    final node = JsonLineFlattener.locateNode(widget.data, path);
-    if (node == null) return false;
 
     final flattener = JsonLineFlattener(
       expansion: _expansion,
@@ -256,8 +300,12 @@ class _JsonViewerState extends State<JsonViewer> {
     return null;
   }
 
-  /// Recomputes gutter width and the sampled content width for [lines].
-  void _updateLineMetrics(List<JsonLine> lines) {
+  /// Recomputes gutter width and the content width for [lines].
+  void _updateLineMetrics(List<JsonLine> lines, {JsonLayout? layout}) {
+    final active = widget.activeGlobalIndex == null
+        ? -1
+        : layout?.activeRow ?? lines.indexWhere((line) => line.hasActiveMatch);
+    _activeLine = active < 0 ? null : active;
     if (lines.isEmpty) {
       _memoLineNumberWidth = 0;
       _memoMaxChars = 0;
@@ -265,9 +313,12 @@ class _JsonViewerState extends State<JsonViewer> {
     }
     final digits = lines.last.realLineNumber.toString().length;
     _memoLineNumberWidth = digits * _lineNumberDigitWidth + _lineNumberPadding;
+    if (layout != null) {
+      _memoMaxChars = math.max(_minContentChars, layout.width);
+      return;
+    }
     var maxLen = _minContentChars;
-    final sampleCount = math.min(lines.length, _contentWidthSampleLines);
-    for (var i = 0; i < sampleCount; i++) {
+    for (var i = 0; i < lines.length; i++) {
       final len = lines[i].approximateLength;
       if (len > maxLen) maxLen = len;
     }
@@ -277,7 +328,6 @@ class _JsonViewerState extends State<JsonViewer> {
   static const double _lineNumberDigitWidth = 8.0;
   static const double _lineNumberPadding = 8.0;
   static const int _minContentChars = 60;
-  static const int _contentWidthSampleLines = 200;
 
   void _ensureLines() {
     final query = widget.searchQuery?.toLowerCase().trim();
@@ -298,26 +348,28 @@ class _JsonViewerState extends State<JsonViewer> {
       return;
     }
     _lineCountMemo ??= Expando<int>('json_line_counts');
-    final analysis = JsonLineFlattener.countLinesAndMatches(
-      widget.data,
-      effectiveQuery,
-      _lineCountMemo,
-    );
-    final isLarge =
-        analysis.lineCount > JsonViewerMetrics.largeDocLineThreshold;
-    if (isLarge) {
+    final count =
+        _estimatedLines ??= JsonLineFlattener.estimateLines(widget.data);
+    final cachedMatches =
+        identical(_memoData, widget.data) && _memoQuery == effectiveQuery
+            ? _memoMatchCounts
+            : null;
+    if (count > JsonViewerMetrics.largeDocLineThreshold) {
       _startAsyncFlatten(
         effectiveQuery: effectiveQuery,
         brightness: brightness,
-        analysisMatchCounts:
-            effectiveQuery == null ? null : analysis.matchCounts,
-        knownLineCount: analysis.lineCount,
+        analysisMatchCounts: cachedMatches,
+        knownLineCount: count,
       );
       return;
     }
-    _expansion.forceCollapse =
-        analysis.lineCount > JsonViewerMetrics.largeDocLineThreshold;
-    _memoMatchCounts = effectiveQuery == null ? null : analysis.matchCounts;
+    _expansion.forceCollapse = false;
+    _memoMatchCounts = effectiveQuery == null
+        ? null
+        : cachedMatches ??
+            JsonLineFlattener.countLinesAndMatches(
+                    widget.data, effectiveQuery, _lineCountMemo)
+                .matchCounts;
 
     final flattener = JsonLineFlattener(
       expansion: _expansion,
@@ -362,7 +414,7 @@ class _JsonViewerState extends State<JsonViewer> {
     final matchOffset = widget.matchOffset;
     final activeIndex = widget.activeGlobalIndex;
     final style = _baseTextStyle;
-    JsonLineFlattener.flattenAsync(
+    JsonLineFlattener.layoutAsync(
       data: data,
       expansion: _expansion,
       baseTextStyle: style,
@@ -371,7 +423,8 @@ class _JsonViewerState extends State<JsonViewer> {
       activeGlobalIndex: activeIndex,
       knownLineCount: knownLineCount,
       matchCounts: analysisMatchCounts,
-    ).then((lines) {
+    ).then((layout) {
+      final lines = layout.lines;
       if (!mounted || generation != _computeGeneration) return;
       if (!identical(widget.data, data)) return;
       setState(() {
@@ -381,15 +434,19 @@ class _JsonViewerState extends State<JsonViewer> {
         _memoMatchOffset = matchOffset;
         _memoActiveGlobalIndex = activeIndex;
         _memoBrightness = brightness;
-        _memoMatchCounts = analysisMatchCounts;
+        _memoMatchCounts = layout.matchCounts;
+        for (final path in layout.autoExpanded) {
+          _expansion.markAutoExpanded(path);
+        }
         _isComputingLarge = false;
         _inFlightData = null;
         _inFlightQuery = null;
-        _updateLineMetrics(lines);
+        _updateLineMetrics(lines, layout: layout);
       });
     }).catchError((_) {
       if (!mounted || generation != _computeGeneration) return null;
       setState(() {
+        _layoutFailed = true;
         _isComputingLarge = false;
         _inFlightData = null;
         _inFlightQuery = null;
@@ -399,13 +456,26 @@ class _JsonViewerState extends State<JsonViewer> {
   }
 
   void _copyToClipboard() async {
-    final formatted = await JsonViewer.formatDataAsync(widget.data);
-    if (!mounted) return;
-    Clipboard.setData(ClipboardData(text: formatted)).then((_) {
+    final source = widget.copySource;
+    try {
+      final formatted = source == null
+          ? await JsonViewer.formatDataAsync(widget.data)
+          : await source();
+      if (!mounted) return;
+      if (formatted == null) {
+        ToastNotification.show('Full payload unavailable',
+            contextHint: context);
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: formatted));
       if (mounted) {
         ToastNotification.show('Copied to clipboard', contextHint: context);
       }
-    });
+    } catch (_) {
+      if (mounted) {
+        ToastNotification.show('Could not copy payload', contextHint: context);
+      }
+    }
   }
 
   TextStyle get _baseTextStyle => InterceptlyTheme.typography.bodyMediumRegular;
@@ -425,6 +495,15 @@ class _JsonViewerState extends State<JsonViewer> {
       );
     }
 
+    if (_layoutFailed) {
+      return Center(
+          child: TextButton(
+              onPressed: () => setState(() {
+                    _layoutFailed = false;
+                    _memoLines = null;
+                  }),
+              child: const Text('Could not display JSON. Retry')));
+    }
     _ensureLines();
     final lines = _memoLines;
     if (lines == null) {
@@ -449,15 +528,7 @@ class _JsonViewerState extends State<JsonViewer> {
     final lineHeight = JsonViewerMetrics.lineHeightOf(context);
 
     final maxChars = _memoMaxChars;
-    int? activeLineIndex;
-    if (widget.activeGlobalIndex != null) {
-      for (int i = 0; i < lines.length; i++) {
-        if (lines[i].hasActiveMatch) {
-          activeLineIndex = i;
-          break;
-        }
-      }
-    }
+    final activeLineIndex = _activeLine;
 
     return MediaQuery.removePadding(
       context: context,
@@ -476,16 +547,18 @@ class _JsonViewerState extends State<JsonViewer> {
           final minContentWidth = constraints.hasBoundedWidth
               ? math.max(0.0, constraints.maxWidth - gutterTotalWidth)
               : 0.0;
-          final contentWidth = math.max(minContentWidth, maxChars * 8.5 + 60.0);
+          var contentWidth = math.max(minContentWidth, maxChars * 8.5 + 60.0);
 
           if (activeLineIndex != null) {
+            final match = JsonScrollCoordinator.measureActive(
+                context, lines[activeLineIndex], contentStyle);
+            contentWidth = math.max(contentWidth, match.width + 8);
             _scroll.scrollToActive(
               activeLineIndex: activeLineIndex,
-              line: lines[activeLineIndex],
+              matchCenter: match.center,
               viewportHeight: viewportHeight,
               viewportWidth: minContentWidth,
               lineHeight: lineHeight,
-              contentStyle: contentStyle,
               totalLineCount: lines.length,
               activeGlobalIndex: widget.activeGlobalIndex,
               searchQuery: widget.searchQuery,
@@ -529,7 +602,8 @@ class _JsonViewerState extends State<JsonViewer> {
                                 lineNumberWidth: lineNumberWidth,
                                 lineHeight: lineHeight,
                                 style: contentStyle,
-                                onToggle: _toggleNode,
+                                onToggle: (path, count) =>
+                                    _toggleNode(path, count, index),
                               );
                             },
                           ),

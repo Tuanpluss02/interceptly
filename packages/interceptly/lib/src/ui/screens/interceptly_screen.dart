@@ -125,14 +125,15 @@ class _InterceptlyScreenState extends State<InterceptlyScreen> {
                     appBar: AppBar(
                       title: const Text('Interceptly'),
                       actions: [
-                        IconButton(
-                          icon: Icon(_controller.groupingEnabled
-                              ? Icons.group_work
-                              : Icons.public),
-                          onPressed: () => _controller
-                              .toggleGrouping(!_controller.groupingEnabled),
-                          tooltip: 'Group by domain',
-                        ),
+                        if (!isRealtime || selectedTabIndex == 0)
+                          IconButton(
+                            icon: Icon(_controller.groupingEnabled
+                                ? Icons.group_work
+                                : Icons.public),
+                            onPressed: () => _controller
+                                .toggleGrouping(!_controller.groupingEnabled),
+                            tooltip: 'Group by domain',
+                          ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline),
                           onPressed: () => _clearLogs(

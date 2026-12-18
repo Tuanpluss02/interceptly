@@ -43,16 +43,10 @@ const InterceptlySettings(
   
   // Per-body limits
   maxBodyBytes: 5 * 1024 * 1024,       // 5MB hard cap before truncation
-  bodyOffloadThreshold: 50 * 1024,     // 50KB → offload to disk
-  previewTruncationBytes: 16 * 1024,   // 16KB preview for pending rows
-  maxUiPreviewBytes: 2 * 1024 * 1024,  // 2MB max decoded for detail view
   
   // WebSocket
   maxFramesPerSession: 1000,           // Frames per connection (ring buffer)
   
-  // Pipeline
-  maxQueuedEvents: 500,                // Pre-init queue buffer
-  pendingTimeout: Duration(seconds: 45), // In-flight request timeout
 );
 ```
 
@@ -211,9 +205,6 @@ class RingBuffer<T> {
 InterceptlySettings(
   maxEntries: 2000,           // Reduce history
   maxBodyBytes: 1024 * 1024,  // 1MB cap
-  bodyOffloadThreshold: 10 * 1024, // Offload earlier
-  maxQueuedEvents: 200,       // Smaller pre-init buffer
-  pendingTimeout: Duration(seconds: 30),
 );
 
 // For WebSocket-heavy apps:

@@ -325,7 +325,7 @@ class _ExampleHomePageState extends State<ExampleHomePage> {
                     ? null
                     : () => _runRequest(
                         'Extreme List (20k items)', _runner.runExtremeListGet),
-                child: const Text('Extreme List (>6MB Truncate)'),
+                child: const Text('Extreme List (~6 MB)'),
               ),
               FilledButton.tonal(
                 onPressed: _isLoading
@@ -494,7 +494,7 @@ class _ExampleHomePageState extends State<ExampleHomePage> {
               _applyPreset(preset);
               setState(() {
                 _status =
-                    'Preset "${preset.label}" applied (maxBody: ${_formatMb(preset.maxBodyBytes)}, maxPreview: ${_formatMb(preset.maxUiPreviewBytes)})';
+                    'Preset "${preset.label}" applied (maxBody: ${_formatMb(preset.maxBodyBytes)})';
               });
             },
           ),

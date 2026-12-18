@@ -97,6 +97,9 @@ abstract final class JsonSearch {
     return count;
   }
 
+  static String pathKey(String key) =>
+      key.replaceAll('%', '%25').replaceAll('.', '%2E').replaceAll('[', '%5B');
+
   /// Total matches for every collapsible/leaf node, keyed by JSON path
   /// (e.g. `$`, `$.data`, `$.items[0]`).
   ///
@@ -113,7 +116,7 @@ abstract final class JsonSearch {
       } else if (value is Map) {
         value.forEach((k, v) {
           total += countIn('"$k"', lowerQuery);
-          total += walk(v, '$path.$k');
+          total += walk(v, '$path.${pathKey(k.toString())}');
         });
       } else if (value is String) {
         total += countIn('"$value"', lowerQuery);

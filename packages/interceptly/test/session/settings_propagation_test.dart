@@ -1,6 +1,8 @@
 // ignore_for_file: invalid_use_of_internal_member
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -89,7 +91,7 @@ void main() {
     test('configure before init applies maxBodyBytes to isolate', () async {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         maxBodyBytes: 50 * 1024 * 1024,
         maxUiPreviewBytes: 50 * 1024 * 1024,
       ));
@@ -118,11 +120,11 @@ void main() {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
       await session.initialize();
-      session.configure(const InterceptlySettings(maxBodyBytes: 1024));
+      session.configure(const EngineSettings(maxBodyBytes: 1024));
       session.record(_capture('small-1', _textBytes(4 * 1024)));
       final entry = await _waitForEntry(session, 'small-1');
       expect(entry.responseTruncation.stage, TruncationStage.storage);
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         maxBodyBytes: 50 * 1024 * 1024,
         maxUiPreviewBytes: 50 * 1024 * 1024,
       ));
@@ -134,7 +136,7 @@ void main() {
     test('closure shouldCapture does not break isolate spawn', () async {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
-      session.configure(InterceptlySettings(
+      session.configure(EngineSettings(
         shouldCapture: (url) => !url.contains('skip'),
       ));
       await session.initialize();
@@ -195,7 +197,7 @@ void main() {
         () async {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         maxBodyBytes: 50 * 1024 * 1024,
         maxUiPreviewBytes: 2 * 1024 * 1024,
       ));
@@ -219,7 +221,7 @@ void main() {
     test('body over both caps reports storageAndPreview', () async {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         maxBodyBytes: 5 * 1024 * 1024,
         maxUiPreviewBytes: 1024 * 1024,
       ));
@@ -261,7 +263,7 @@ void main() {
     test('request and response truncation are tracked independently', () async {
       final session = InterceptlyEngine();
       addTearDown(session.dispose);
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         maxBodyBytes: 1024,
         maxUiPreviewBytes: 50 * 1024 * 1024,
       ));
@@ -289,7 +291,7 @@ void main() {
         'persistence false -> true retains readable backing file and offloaded bodies',
         () async {
       final session = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           persistToDisk: false,
           bodyOffloadThreshold: 1024,
         ),
@@ -300,7 +302,7 @@ void main() {
       expect(session.tempFilePath, isNotNull);
 
       // Reconfigure to enable persistence
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         persistToDisk: true,
         bodyOffloadThreshold: 1024,
       ));
@@ -326,7 +328,7 @@ void main() {
       expect(detail.responseBodyBytes!.length, equals(4096));
 
       // Reconfigure back to persistToDisk: false; previously stored file body remains readable
-      session.configure(const InterceptlySettings(
+      session.configure(const EngineSettings(
         persistToDisk: false,
         bodyOffloadThreshold: 1024,
       ));

@@ -20,6 +20,45 @@ class JsonScrollCoordinator {
   int? _lastScrolledGlobalIndex;
   String? _lastScrolledQuery;
   int? _lastScrollTrigger;
+  int _revision = 0;
+  double? _lastCenter;
+  double? _lastViewport;
+
+  /// Measure the styled row as one paragraph so glyph shaping, text scaling
+  /// and the actual highlighted fragment agree with JsonLineView.
+  static ({double center, double width}) measureActive(
+      BuildContext context, JsonLine line, TextStyle style) {
+    final spans = line.spans;
+    var start = 0;
+    var end = 0;
+    for (final span in spans) {
+      end += span.toPlainText().length;
+      if (span.style?.backgroundColor == JsonViewerColors.activeHighlight) {
+        break;
+      }
+      start = end;
+    }
+    final painter = TextPainter(
+      text: TextSpan(style: style, children: spans),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+    try {
+      painter.layout();
+      final boxes = painter.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: end),
+      );
+      final left = JsonViewerMetrics.contentLeftPadding +
+          line.indentLevel * JsonViewerMetrics.indentWidth;
+      final center = boxes.isEmpty
+          ? painter.getOffsetForCaret(TextPosition(offset: start), Rect.zero).dx
+          : (boxes.first.left + boxes.first.right) / 2;
+      return (center: left + center, width: left + painter.width);
+    } finally {
+      painter.dispose();
+    }
+  }
 
   /// Attaches synchronization listeners between the gutter and content controllers.
   void attach() {
@@ -66,18 +105,18 @@ class JsonScrollCoordinator {
 
   /// Resets the last scrolled state (e.g. when search query or active match changes).
   void resetLastScrolled({String? query}) {
+    _revision++;
     _lastScrolledGlobalIndex = null;
     _lastScrolledQuery = query;
   }
 
-  /// Scrolls both vertically and horizontally to bring the active match on [line] into view.
+  /// Scrolls both vertically and horizontally to bring the active match at [matchCenter] into view.
   void scrollToActive({
     required int activeLineIndex,
-    required JsonLine line,
+    required double matchCenter,
     required double viewportHeight,
     required double viewportWidth,
     required double lineHeight,
-    required TextStyle contentStyle,
     required int totalLineCount,
     required int? activeGlobalIndex,
     required String? searchQuery,
@@ -86,26 +125,28 @@ class JsonScrollCoordinator {
   }) {
     if (_lastScrolledGlobalIndex == activeGlobalIndex &&
         _lastScrolledQuery == searchQuery &&
-        _lastScrollTrigger == scrollTrigger) {
+        _lastScrollTrigger == scrollTrigger &&
+        _lastCenter == matchCenter &&
+        _lastViewport == viewportWidth) {
       return;
     }
 
+    final revision = ++_revision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!isMounted()) return;
+      if (!isMounted() || revision != _revision) return;
       if (contentScrollController.hasClients) {
         final maxScroll = contentScrollController.position.maxScrollExtent;
         final totalContentHeight = totalLineCount * lineHeight;
         final needsScroll = totalContentHeight > viewportHeight;
         if (needsScroll && maxScroll <= 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (isMounted()) {
+            if (isMounted() && revision == _revision) {
               scrollToActive(
                 activeLineIndex: activeLineIndex,
-                line: line,
+                matchCenter: matchCenter,
                 viewportHeight: viewportHeight,
                 viewportWidth: viewportWidth,
                 lineHeight: lineHeight,
-                contentStyle: contentStyle,
                 totalLineCount: totalLineCount,
                 activeGlobalIndex: activeGlobalIndex,
                 searchQuery: searchQuery,
@@ -120,6 +161,8 @@ class JsonScrollCoordinator {
         _lastScrolledGlobalIndex = activeGlobalIndex;
         _lastScrolledQuery = searchQuery;
         _lastScrollTrigger = scrollTrigger;
+        _lastCenter = matchCenter;
+        _lastViewport = viewportWidth;
 
         if (maxScroll > 0) {
           final targetOffset =
@@ -138,40 +181,18 @@ class JsonScrollCoordinator {
           final maxHorizontal =
               horizontalScrollController.position.maxScrollExtent;
           if (maxHorizontal > 0) {
-            final textBefore = line.spans
-                .takeWhile((s) =>
-                    s.style?.backgroundColor !=
-                    JsonViewerColors.activeHighlight)
-                .map((s) => s.text ?? '')
-                .join();
-            final textPainter = TextPainter(
-              text: TextSpan(text: textBefore, style: contentStyle),
-              textDirection: TextDirection.ltr,
-            )..layout();
-            final matchLeft = JsonViewerMetrics.contentLeftPadding +
-                line.indentLevel * JsonViewerMetrics.indentWidth +
-                textPainter.width;
-
-            double matchWidth = 0.0;
-            if (searchQuery != null && searchQuery.isNotEmpty) {
-              final matchPainter = TextPainter(
-                text: TextSpan(text: searchQuery, style: contentStyle),
-                textDirection: TextDirection.ltr,
-              )..layout();
-              matchWidth = matchPainter.width;
-            }
-
+            final position = horizontalScrollController.position;
             final targetHorizontal =
-                (matchLeft - (viewportWidth - matchWidth) / 2)
+                (matchCenter - position.viewportDimension / 2)
                     .clamp(0.0, maxHorizontal);
-
-            if ((horizontalScrollController.offset - targetHorizontal).abs() >
-                1.0) {
+            if ((position.pixels - targetHorizontal).abs() > 1.0) {
               horizontalScrollController.animateTo(
                 targetHorizontal,
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeInOut,
               );
+            } else if (position.isScrollingNotifier.value) {
+              horizontalScrollController.jumpTo(targetHorizontal);
             }
           }
         }

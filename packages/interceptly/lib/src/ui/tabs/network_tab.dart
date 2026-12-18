@@ -46,7 +46,6 @@ class NetworkTab extends StatefulWidget {
 
 class _NetworkTabState extends State<NetworkTab> {
   late TextEditingController _searchController;
-  Timer? _searchDebounce;
 
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = {};
@@ -67,8 +66,6 @@ class _NetworkTabState extends State<NetworkTab> {
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
-    _searchDebounce = null;
     _displayUrlCache.clear();
     _cachedRestSource = null;
     _cachedRestResult = null;
@@ -146,9 +143,12 @@ class _NetworkTabState extends State<NetworkTab> {
     setState(() => _isExporting = true);
 
     try {
-      final allEntries = scope.entries;
       final selectedEntries =
-          allEntries.where((e) => _selectedIds.contains(e.id)).toList();
+          _selectedIds.map(scope.byId).whereType<RequestSummary>().toList();
+      if (selectedEntries.isEmpty) {
+        _exitSelectionMode();
+        return;
+      }
       final cappedEntries = selectedEntries.length > maxItems
           ? selectedEntries.sublist(0, maxItems)
           : selectedEntries;
@@ -191,7 +191,14 @@ class _NetworkTabState extends State<NetworkTab> {
   Widget build(BuildContext context) {
     final scope = InterceptlyScope.of(context);
     final queryText = scope.masterQuery ?? '';
-    final isDebouncing = _searchDebounce?.isActive ?? false;
+    if (_isSelectionMode) {
+      _selectedIds.removeWhere((id) => scope.byId(id) == null);
+      _isSelectionMode = _selectedIds.isNotEmpty;
+    }
+    if (_displayUrlCache.length > scope.settings.maxEntries) {
+      _displayUrlCache.removeWhere((id, _) => scope.byId(id) == null);
+    }
+    final isDebouncing = scope.isSearchPending;
     if (!isDebouncing && _searchController.text != queryText) {
       _searchController.value = TextEditingValue(
         text: queryText,
@@ -220,17 +227,11 @@ class _NetworkTabState extends State<NetworkTab> {
                 controller: _searchController,
                 activeFiltersCount: scope.filter.activeFilterCount,
                 onChanged: (value) {
-                  _searchDebounce?.cancel();
-                  _searchDebounce =
-                      Timer(const Duration(milliseconds: 250), () {
-                    if (!mounted) return;
-                    final q = value.trim();
-                    if (q.isEmpty) {
-                      scope.cancelMasterSearch();
-                    } else {
-                      scope.startMasterSearch(q);
-                    }
-                  });
+                  if (value.trim().isEmpty) {
+                    scope.cancelMasterSearchDebounced();
+                  } else {
+                    unawaited(scope.startMasterSearchDebounced(value));
+                  }
                 },
                 onShowFilter: widget.onShowFilterPanel,
               ),
@@ -270,7 +271,14 @@ class _NetworkTabState extends State<NetworkTab> {
   }
 
   /// Empty-state copy for the REST-only list.
-  String get _emptyMessage => 'No network requests yet.';
+  String _emptyMessage(InterceptlyScopeController scope) {
+    if (scope.isScanningBodies || scope.isScanningFiles) {
+      return 'Searching request and response bodies…';
+    }
+    if (scope.isMasterSearchActive) return 'No matching requests.';
+    if (!scope.filter.isEmpty) return 'No requests match your filters.';
+    return 'No network requests yet.';
+  }
 
   /// Flat newest-first list of REST rows.
   Widget _buildFlatList(
@@ -280,7 +288,7 @@ class _NetworkTabState extends State<NetworkTab> {
     if (entries.isEmpty) {
       return Center(
         child: Text(
-          _emptyMessage,
+          _emptyMessage(scope),
           style: InterceptlyTheme.typography.bodyMediumRegular.copyWith(
             color: InterceptlyTheme.textMuted,
           ),
@@ -338,7 +346,7 @@ class _NetworkTabState extends State<NetworkTab> {
     if (groups.isEmpty) {
       return Center(
         child: Text(
-          _emptyMessage,
+          _emptyMessage(scope),
           style: InterceptlyTheme.typography.bodyMediumRegular.copyWith(
             color: InterceptlyTheme.textMuted,
           ),

@@ -21,6 +21,39 @@ void main() {
   tearDown(() {
     ToastNotification.dispose();
   });
+  for (final remove in [false, true]) {
+    testWidgets(
+        'edit preserves method and ordered query pairs (remove all: $remove)',
+        (tester) async {
+      final engine = InterceptlyEngine()..disable();
+      addTearDown(engine.dispose);
+      MockHttpClientRequest? captured;
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      const url = 'https://8.8.8.8/items?tag=a&tag=b';
+      final handler = ReplayHandler(
+          context: tester.element(find.byType(Scaffold)),
+          engine: engine,
+          clientFactory: () => MockHttpClient((request) => captured = request));
+      final edit =
+          handler.duplicateAndEdit(_record(method: 'PROPFIND', url: url));
+      await tester.pumpAndSettle();
+      expect(find.text('PROPFIND'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNWidgets(2));
+      if (remove) {
+        for (var i = 0; i < 2; i++) {
+          await tester.tap(find.byType(Checkbox).at(i));
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.text('Send Request'));
+      await tester.pumpAndSettle();
+      await edit;
+      await tester.pump(const Duration(seconds: 3));
+      expect(captured?.method, 'PROPFIND');
+      expect(captured?.uri.toString(), remove ? url.split('?').first : url);
+    });
+  }
+
   group('ReplayHandler data loss awareness', () {
     testWidgets(
       'shows warning toast when replaying request with truncated body (hasDataLoss == true)',
@@ -178,7 +211,7 @@ void main() {
         (tester) async {
       MockHttpClientRequest? capturedRequest;
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(persistToDisk: false),
+        settings: const EngineSettings(persistToDisk: false),
       );
       addTearDown(() => tester.runAsync(engine.dispose));
       await tester.runAsync(engine.initialize);
@@ -235,7 +268,7 @@ void main() {
       final totalBytes = cap + 1;
 
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           persistToDisk: false,
           maxBodyBytes: 20 * 1024 * 1024,
           maxUiPreviewBytes: 20 * 1024 * 1024,
@@ -292,7 +325,7 @@ void main() {
     testWidgets('force-closes on stream timeout error and records nothing',
         (tester) async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(persistToDisk: false),
+        settings: const EngineSettings(persistToDisk: false),
       );
       addTearDown(() => tester.runAsync(engine.dispose));
       await tester.runAsync(engine.initialize);
@@ -336,7 +369,7 @@ void main() {
     testWidgets('force-closes when the 15-second stream deadline expires',
         (tester) async {
       final engine = InterceptlyEngine(
-        settings: const InterceptlySettings(persistToDisk: false),
+        settings: const EngineSettings(persistToDisk: false),
       );
       addTearDown(() => tester.runAsync(engine.dispose));
       await tester.runAsync(engine.initialize);

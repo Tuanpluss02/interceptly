@@ -10,6 +10,7 @@ import '../model/index_entry.dart';
 import '../model/interceptly_settings.dart';
 import '../model/raw_capture.dart';
 import 'body_store.dart';
+import 'payload_segments.dart';
 
 /// Events emitted when the background isolate terminates or encounters an error.
 enum WriterIsolateEvent {
@@ -25,6 +26,7 @@ class _InitMessage {
     this.maxFileBytes = BodyStore.kMaxFileBytes,
     this.preserveExisting = false,
     this.initialRotationCount = 0,
+    required this.writerEpoch,
   });
 
   final SendPort replyPort;
@@ -38,6 +40,7 @@ class _InitMessage {
   final int maxFileBytes;
   final bool preserveExisting;
   final int initialRotationCount;
+  final int writerEpoch;
 }
 
 class _WriteMessage {
@@ -122,6 +125,7 @@ class WriterIsolate {
   final List<_WriteMessage> _queuedDuringRestart = [];
   int _restartDroppedCount = 0;
   int _lastRotationCount = 0;
+  int _writerEpoch = 0;
   bool _isRestarting = false;
   bool _isDisposed = false;
 
@@ -255,6 +259,7 @@ class WriterIsolate {
           maxFileBytes: maxFileBytes,
           preserveExisting: preserveExisting,
           initialRotationCount: effectiveRotation,
+          writerEpoch: preserveExisting ? ++_writerEpoch : 0,
         ),
         onError: _errorPort!.sendPort,
         onExit: _exitPort!.sendPort,
@@ -363,20 +368,21 @@ class WriterIsolate {
   /// Fire-and-forget: enqueue a capture for background processing.
   ///
   /// Returns `true` if dispatched to the isolate, or `false` if the isolate is not ready.
-  bool send(RawCapture capture) {
+  bool send(RawCapture capture, {bool preferDisk = false}) {
     if (_isDisposed) {
       return false;
     }
     final message = _WriteMessage(
       capture: capture,
-      bodyOffloadThreshold: _settings.bodyOffloadThreshold,
+      bodyOffloadThreshold:
+          preferDisk ? 0 : _settings.policy.bodyOffloadThreshold,
       maxBodyBytes: _settings.maxBodyBytes,
-      persistToDisk: _settings.persistToDisk,
+      persistToDisk: _settings.policy.persistToDisk,
     );
     final port = _sendPort;
     if (port == null) {
       if (_isRestarting) {
-        if (_queuedDuringRestart.length >= _settings.maxQueuedEvents) {
+        if (_queuedDuringRestart.length >= _settings.policy.maxQueuedEvents) {
           _queuedDuringRestart.removeAt(0);
           _restartDroppedCount++;
         }
@@ -449,6 +455,7 @@ class WriterIsolate {
     if (filePath != null) {
       try {
         final file = File(filePath);
+        await PayloadSegments.purge(file);
         if (await file.exists()) {
           await file.delete();
         }
@@ -520,6 +527,8 @@ Future<void> _isolateEntry(_InitMessage init) async {
   final receivePort = ReceivePort();
   final bodyStore = BodyStore(
     maxFileBytes: init.maxFileBytes,
+    segmentBytes:
+        init.maxFileBytes == BodyStore.kMaxFileBytes ? 10 * 1024 * 1024 : null,
     onRotate: (rotationCount) {
       init.replyPort.send(_RotationNotice(rotationCount));
     },
@@ -531,6 +540,7 @@ Future<void> _isolateEntry(_InitMessage init) async {
       fileName: init.fileName,
       preserveExisting: init.preserveExisting,
       initialRotationCount: init.initialRotationCount,
+      writerEpoch: init.writerEpoch,
     );
   } catch (_) {}
 
@@ -560,7 +570,9 @@ Future<void> _isolateEntry(_InitMessage init) async {
             materializedReq: reqRaw,
             materializedRes: resRaw,
           );
-          init.replyPort.send(entry);
+          init.replyPort.send(message.persistToDisk
+              ? entry.boundFallback(12 * 1024 * 1024)
+              : entry);
         } catch (_) {
           init.replyPort.send(_fallbackEntry(message.capture, reqRaw, resRaw));
         }
@@ -728,6 +740,10 @@ Future<IndexEntry> _processCapture(
 
   if (useFile) {
     try {
+      if (8 + _keptBytes(reqKept, maxBody) + _keptBytes(resKept, maxBody) >
+          bodyStore.maxFileBytes) {
+        throw const FileSystemException('Packed capture exceeds disk budget');
+      }
       final packed = _packBodies(reqRaw, resRaw, maxBody);
       final result = await bodyStore.append(packed);
       fileOffset = result.$1;

@@ -41,6 +41,28 @@ void main() {
     RealtimeTrafficCollector.instance = DefaultRealtimeTrafficCollector();
   });
 
+  test('metadata cannot bypass storage limit or revive a stale sender', () {
+    final engine =
+        InterceptlyEngine(settings: const InterceptlySettings(maxBodyBytes: 4));
+    addTearDown(engine.dispose);
+    final collector = DefaultRealtimeTrafficCollector(engine: engine);
+    final old = collector.openSession(sessionId: 'id');
+    final next = collector.openSession(sessionId: 'id');
+    expect(old.isClosed, isTrue);
+    old.send('late');
+    next.receive('ok');
+    collector.recordFrame(
+        sessionId: 'id',
+        direction: FrameDirection.incoming,
+        type: FrameType.text,
+        payload: 'abcdefgh',
+        payloadSizeBytes: 8,
+        shortPreview: 'abcdefgh');
+    final frames = engine.getRealtimeFrames('id');
+    expect(frames.map((f) => f.textPayload), ['ok', 'abcd']);
+    expect(frames.last.payloadSizeBytes, 8);
+  });
+
   group('DefaultRealtimeTrafficCollector connection and frame recording', () {
     test('recordConnection records WebSocket connection handshake in engine',
         () {
@@ -408,6 +430,8 @@ void main() {
       expect(collector.canSend('ws-close-test'), isTrue);
 
       collector.recordClose(sessionId: 'ws-close-test');
+      expect(scope.isClosed, isTrue);
+      expect(scope.canSend, isFalse);
       expect(collector.canSend('ws-close-test'), isFalse);
       expect(collector.getSender('ws-close-test'), isNull);
     });

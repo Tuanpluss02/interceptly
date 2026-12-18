@@ -10,6 +10,7 @@ import '../model/search_match_scope.dart';
 import '../model/search_result.dart';
 import 'body_decode_service.dart';
 import 'body_store.dart';
+import 'payload_segments.dart';
 
 /// Progressive phases of the unified search pipeline.
 enum SearchPhase {
@@ -232,7 +233,7 @@ abstract final class SearchService {
       if (fileCandidates.isNotEmpty) {
         RandomAccessFile? raf;
         try {
-          raf = await BodyStore.openReadHandle(filePath);
+          String? openPath;
           final rotAfterOpen = currentRotation();
           final batchSize = fileCandidates.length > 100 ? 32 : 16;
           for (var start = 0;
@@ -255,9 +256,16 @@ abstract final class SearchService {
                 continue;
               }
               try {
+                final path = PayloadSegments.path(filePath, e.fileOffset!);
+                if (openPath != path || raf == null) {
+                  await raf?.close();
+                  raf = null;
+                  raf = await BodyStore.openReadHandle(path);
+                  openPath = path;
+                }
                 final raw = await BodyStore.readWithHandle(
                   raf,
-                  e.fileOffset!,
+                  e.fileOffset! % PayloadSegments.stride,
                   e.fileLength!,
                 );
                 final rotAfterRead = currentRotation();

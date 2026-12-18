@@ -111,6 +111,14 @@ class ReplayHandler {
       return;
     }
 
+    if (record.requestSizeBytes > 0 &&
+        record.requestBodyBytes == null &&
+        (record.requestBodyPreview == null ||
+            _isPlaceholder(record.requestBodyPreview))) {
+      ToastNotification.show('Original request body unavailable',
+          contextHint: context);
+      return;
+    }
     var effectiveAllowTruncated = allowTruncatedReplay;
     final shouldPrompt =
         confirm ?? (confirmDialog != null || clientFactory == null);
@@ -145,7 +153,10 @@ class ReplayHandler {
       return;
     }
 
-    final (baseUrl, queryParams) = _splitUrlForEditing(record.url);
+    final uri = Uri.tryParse(record.url);
+    final baseUrl =
+        uri?.removeFragment().toString().split('?').first ?? record.url;
+    final fragment = uri != null && uri.hasFragment ? '#${uri.fragment}' : '';
 
     String initialBodyText = '';
     if (record.requestBodyBytes != null &&
@@ -167,23 +178,46 @@ class ReplayHandler {
       MaterialPageRoute(
         builder: (context) => CustomRequestPage(
           initialMethod: record.method.toUpperCase(),
-          initialBaseUrl: baseUrl,
-          initialQueryText: _queryParamsToText(queryParams),
+          initialBaseUrl: baseUrl + fragment,
+          initialQueryText: uri?.query ?? '',
           initialHeadersText: _headersToText(record.requestHeaders),
           initialBodyText: initialBodyText,
         ),
       ),
     );
 
-    if (result == null) return;
+    if (result == null || !context.mounted) return;
+    final unchanged = result.body == initialBodyText;
+    if (unchanged &&
+        initialBodyText.isEmpty &&
+        record.requestSizeBytes > 0 &&
+        record.requestBodyBytes == null) {
+      ToastNotification.show('Original request body unavailable',
+          contextHint: context);
+      return;
+    }
+    final incomplete = record.requestTruncation.hasDataLoss ||
+        (record.requestTruncation.isPreviewOnly &&
+            record.requestBodyBytes == null);
+    if (incomplete &&
+        !await _confirmNonIdempotent(result.method, isTruncated: true)) {
+      return;
+    }
+    if (!context.mounted) return;
+    final bytes = unchanged && record.requestBodyBytes != null
+        ? record.requestBodyBytes!
+        : utf8.encode(result.body);
 
     await _sendRequest(
       method: result.method,
       url: result.url,
       headers: result.headers,
       body: result.body,
-      bodyBytes: utf8.encode(result.body),
-      truncation: BodyTruncation.complete(utf8.encode(result.body).length),
+      bodyBytes: bytes,
+      truncation: incomplete
+          ? record.requestTruncation
+          : BodyTruncation.complete(bytes.length),
+      allowTruncatedReplay: incomplete,
     );
   }
 
@@ -526,20 +560,5 @@ class ReplayHandler {
 
   String _headersToText(Map<String, String> headers) {
     return const JsonEncoder.withIndent('  ').convert(headers);
-  }
-
-  (String, Map<String, String>) _splitUrlForEditing(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      return (url, const <String, String>{});
-    }
-
-    final baseUri = uri.replace(queryParameters: null);
-    return (baseUri.toString(), Map<String, String>.from(uri.queryParameters));
-  }
-
-  String _queryParamsToText(Map<String, String> queryParams) {
-    if (queryParams.isEmpty) return '';
-    return queryParams.entries.map((e) => '${e.key}=${e.value}').join('\n');
   }
 }

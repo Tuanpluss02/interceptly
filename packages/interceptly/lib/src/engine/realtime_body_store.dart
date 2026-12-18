@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-/// Append-only binary store for realtime payloads backed by an isolated temporary file.
+import 'payload_segments.dart';
+
+/// Append-only binary store for realtime payloads.
 ///
 /// Features:
 /// - FIFO async sequential write queue ensuring zero offset races across concurrent connections.
@@ -22,11 +24,14 @@ class RealtimeBodyStore {
 
   RealtimeBodyStore({
     int maxFileBytes = kDefaultMaxFileBytes,
+    this.segmentBytes,
     int maxPendingWrites = kDefaultMaxPendingWrites,
   })  : _maxFileBytes = maxFileBytes,
         _maxPendingWrites = maxPendingWrites;
 
   final int _maxFileBytes;
+  final int? segmentBytes;
+  PayloadSegments? _segments;
   final int _maxPendingWrites;
   late File _file;
   RandomAccessFile? _raf;
@@ -76,6 +81,9 @@ class RealtimeBodyStore {
   }) async {
     if (_isDisposed || _isInitialized) return;
     _file = File('$dirPath/$fileName');
+    if (segmentBytes != null) {
+      _segments = PayloadSegments(_file, _maxFileBytes, segmentBytes!);
+    }
     if (await _file.exists()) {
       await _file.delete();
     }
@@ -116,6 +124,17 @@ class RealtimeBodyStore {
                 'RealtimeBodyStore was disposed before write completed.'),
           );
           return;
+        }
+        final segments = _segments;
+        if (segments != null) {
+          if (bytes.length > _maxFileBytes) {
+            throw const FileSystemException('Payload exceeds disk budget');
+          }
+          if (segments.shouldSpill(_currentOffset, bytes.length)) {
+            final address = await segments.append(bytes, _raf!);
+            completer.complete((address, bytes.length, _rotationCount));
+            return;
+          }
         }
         if (_currentOffset + bytes.length > _maxFileBytes) {
           await _performRotate();
@@ -169,9 +188,10 @@ class RealtimeBodyStore {
           );
           return;
         }
-        final readRaf = await _file.open(mode: FileMode.read);
+        final readRaf = await File(PayloadSegments.path(_file.path, offset))
+            .open(mode: FileMode.read);
         try {
-          await readRaf.setPosition(offset);
+          await readRaf.setPosition(offset % PayloadSegments.stride);
           final data = await readRaf.read(length);
           if (_rotationCount != rotBefore) {
             completer.completeError(
@@ -219,6 +239,7 @@ class RealtimeBodyStore {
   }
 
   Future<void> _performRotate() async {
+    await _segments?.clear();
     try {
       await _raf?.flush();
     } catch (_) {}
@@ -248,9 +269,13 @@ class RealtimeBodyStore {
         _raf = null;
         _currentOffset = 0;
         _rotationCount++;
+        await _segments?.clear();
         final effectiveName =
             fileName ?? _file.path.split(RegExp(r'[/\\]')).last;
         _file = File('$dirPath/$effectiveName');
+        if (segmentBytes != null) {
+          _segments = PayloadSegments(_file, _maxFileBytes, segmentBytes!);
+        }
         if (await _file.exists()) {
           await _file.delete();
         }
@@ -299,6 +324,7 @@ class RealtimeBodyStore {
     } catch (_) {}
     await _raf?.close();
     _raf = null;
+    await _segments?.clear();
     _initFuture = null;
 
     if (_isInitialized) {

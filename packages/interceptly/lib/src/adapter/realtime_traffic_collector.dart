@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../model/interceptly_settings.dart';
 import '../capture/capture_guard.dart';
 import '../capture/frame_normalizer.dart';
 import '../model/realtime_frame.dart';
@@ -101,10 +102,12 @@ class DefaultRealtimeTrafficCollector implements RealtimeTrafficCollector {
   int get maxBodyBytes => engine.settings.maxBodyBytes;
 
   @override
-  int get offloadThreshold => engine.settings.realtimeBodyOffloadThreshold;
+  int get offloadThreshold =>
+      engine.settings.policy.realtimeBodyOffloadThreshold;
 
   @override
   bool shouldCapture(Uri? uri) {
+    if (!engine.capturePermitted) return false;
     if (uri == null) return true;
     final predicate = engine.settings.shouldCapture;
     if (predicate == null) return true;
@@ -125,7 +128,9 @@ class DefaultRealtimeTrafficCollector implements RealtimeTrafficCollector {
     engine.markRealtimeActive();
     final effectiveId = sessionId ?? RequestId.generate();
 
+    _activeScopes[effectiveId]?.close();
     final isCaptured = shouldCapture(uri);
+    if (isCaptured && uri == null) engine.reopenStandaloneSession(effectiveId);
 
     if (uri != null && isCaptured) {
       guardCapture(() {
@@ -201,7 +206,16 @@ class DefaultRealtimeTrafficCollector implements RealtimeTrafficCollector {
     String? eventName,
     Uint8List? preEncodedBytes,
   }) {
-    final normalized = (shortPreview != null && payloadSizeBytes != null)
+    final limit = maxBodyBytes;
+    final hasMetadata = shortPreview != null && payloadSizeBytes != null;
+    final withinLimit = limit <= 0 ||
+        ((preEncodedBytes?.length ?? 0) <= limit &&
+            (payload is Uint8List
+                ? payload.length <= limit
+                : payload is String &&
+                    (payload.length <= limit ~/ 3 ||
+                        utf8ByteLength(payload) <= limit)));
+    final normalized = hasMetadata && withinLimit
         ? null
         : FrameNormalizer.normalize(
             payload,
@@ -213,9 +227,10 @@ class DefaultRealtimeTrafficCollector implements RealtimeTrafficCollector {
     final effectiveType = normalized?.type ?? type;
     final effectivePayload = normalized?.payload ?? payload;
     final effectiveSize =
-        normalized?.originalSizeBytes ?? payloadSizeBytes ?? 0;
+        payloadSizeBytes ?? normalized?.originalSizeBytes ?? 0;
     final effectivePreview = normalized?.shortPreview ?? shortPreview ?? '';
-    final effectiveBytes = normalized?.preEncodedBytes ?? preEncodedBytes;
+    final effectiveBytes =
+        normalized == null ? preEncodedBytes : normalized.preEncodedBytes;
 
     String? textPayload;
     Uint8List? binaryPayload;
@@ -249,7 +264,11 @@ class DefaultRealtimeTrafficCollector implements RealtimeTrafficCollector {
     int? closeCode,
     String? closeReason,
   }) {
-    _activeScopes.remove(sessionId);
+    final scope = _activeScopes.remove(sessionId);
+    if (scope != null && !scope.isClosed) {
+      scope.close(code: closeCode, reason: closeReason);
+      return;
+    }
     engine.closeRealtimeConnection(
       sessionId,
       closeCode: closeCode ?? 1000,

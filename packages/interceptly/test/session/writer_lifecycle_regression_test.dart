@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -54,7 +56,7 @@ void main() {
 
   group('WriterIsolate lifecycle', () {
     test('concurrent clear calls both complete', () async {
-      final writer = WriterIsolate(const InterceptlySettings());
+      final writer = WriterIsolate(const EngineSettings());
       addTearDown(writer.dispose);
 
       await writer.start(
@@ -71,7 +73,7 @@ void main() {
 
     test('restart overflow drops are counted', () async {
       final writer = WriterIsolate(
-        const InterceptlySettings(maxQueuedEvents: 2),
+        const EngineSettings(maxQueuedEvents: 2),
       );
       addTearDown(writer.dispose);
 
@@ -93,7 +95,7 @@ void main() {
     });
 
     test('dispose is idempotent', () async {
-      final writer = WriterIsolate(const InterceptlySettings());
+      final writer = WriterIsolate(const EngineSettings());
       await writer.start(
         tempDirPath: tempDir.path,
         fileName: 'dispose_idempotent.tmp',
@@ -113,7 +115,7 @@ void main() {
 
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(),
+        settings: const EngineSettings(),
         sessionId: 'sticky_init',
         onEntryReady: readyEntries.add,
       );
@@ -136,7 +138,7 @@ void main() {
     test('pipeline droppedCount folds writer restart drops', () async {
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(maxQueuedEvents: 2),
+        settings: const EngineSettings(maxQueuedEvents: 2),
         sessionId: 'restart_fold',
         onEntryReady: readyEntries.add,
       );
@@ -160,7 +162,7 @@ void main() {
     test('dispose during initialize does not throw', () async {
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(),
+        settings: const EngineSettings(),
         sessionId: 'dispose_during_init',
         onEntryReady: readyEntries.add,
       );

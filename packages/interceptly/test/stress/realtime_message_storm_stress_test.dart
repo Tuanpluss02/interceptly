@@ -2,6 +2,8 @@
 @Tags(['stress'])
 library;
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -22,7 +24,7 @@ void main() {
       () async {
         const capacity = 500;
         final session = InterceptlyEngine(
-          settings: const InterceptlySettings(maxFramesPerSession: capacity),
+          settings: const EngineSettings(maxFramesPerSession: capacity),
         );
         addTearDown(session.dispose);
 
@@ -90,7 +92,7 @@ void main() {
       'Test 1.1: Default settings (1,000 capacity) with 10 sessions x 1,200 frames (12,000 frames total)',
       () async {
         final session = InterceptlyEngine(
-          settings: const InterceptlySettings(
+          settings: const EngineSettings(
             maxFramesPerSession: 1000,
             maxTotalRealtimeFrames: 10000,
           ),
@@ -132,7 +134,7 @@ void main() {
       () {
         fakeAsync((async) {
           final session = InterceptlyEngine(
-            settings: const InterceptlySettings(maxFramesPerSession: 1000),
+            settings: const EngineSettings(maxFramesPerSession: 1000),
           );
           addTearDown(session.dispose);
 
@@ -206,7 +208,7 @@ void main() {
       'Test 3: Concurrent dispose & clear under flight without exceptions',
       () async {
         final session = InterceptlyEngine(
-          settings: const InterceptlySettings(maxFramesPerSession: 500),
+          settings: const EngineSettings(maxFramesPerSession: 500),
         );
 
         var recording = true;

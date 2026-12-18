@@ -35,7 +35,8 @@ class Interceptly {
   }
 
   /// Single entrypoint to initialize Interceptly: attaches the UI to [navigatorKey]
-  /// and applies all desired configuration options in one clean call.
+  /// and applies the capture settings. Calling this opts into capture even
+  /// in release builds. Gate this call and adapter setup with your build flag.
   static Future<void> init({
     required GlobalKey<NavigatorState> navigatorKey,
     bool showFloatingButton = true,
@@ -43,15 +44,6 @@ class Interceptly {
     Stream<void>? customTrigger,
     InterceptlySettings? settings,
   }) {
-    /// Release guard evaluated before mutating the singleton, so a release
-    /// call without opt-in leaves existing engine settings untouched.
-    if (kReleaseMode) {
-      final allowInRelease =
-          settings?.allowInRelease ?? engine.settings.allowInRelease;
-      if (!allowInRelease) {
-        return Future<void>.value();
-      }
-    }
     if (settings != null) engine.configure(settings);
 
     return _init(
@@ -125,7 +117,7 @@ class Interceptly {
   /// Disables traffic capture.
   void disable() => engine.disable();
 
-  /// Initializes background workers and disk storage.
+  /// Initializes headless capture, including in release builds. Gate this call in the app.
   Future<void> initialize() => engine.initialize();
 
   /// Loads full details for [summary].

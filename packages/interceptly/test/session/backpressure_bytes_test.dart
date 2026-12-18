@@ -2,6 +2,8 @@
 
 import 'dart:io';
 
+import 'package:interceptly/src/model/interceptly_settings.dart'
+    show EngineSettings;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:interceptly/interceptly.dart';
@@ -61,7 +63,7 @@ void main() {
         () async {
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(
+        settings: const EngineSettings(
           maxQueuedEvents: 1000,
         ),
         sessionId: 'test_backpressure',
@@ -84,7 +86,7 @@ void main() {
         () async {
       final readyEntries = <IndexEntry>[];
       final pipeline = CapturePipeline(
-        settings: const InterceptlySettings(),
+        settings: const EngineSettings(),
         sessionId: 'test_drain',
         onEntryReady: readyEntries.add,
       );

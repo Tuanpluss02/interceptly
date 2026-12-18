@@ -587,7 +587,7 @@ mutation UpdateUserStatus(\$id: ID!, \$status: String!) {
     }
   }
 
-  /// Extreme JSON (~6MB, ~20,000 items, >140k lines) -> Triggers Interceptly's 2MB UI truncate
+  /// Extreme JSON (~6MB, ~20,000 items, >140k lines)
   Future<ExampleRequestResult> runExtremeListGet({int count = 20000}) async {
     final sw = Stopwatch()..start();
     try {
@@ -600,7 +600,7 @@ mutation UpdateUserStatus(\$id: ID!, \$status: String!) {
       return ExampleRequestResult(
         statusCode: response.statusCode ?? 200,
         preview:
-            'Received $count items (>2MB). Open Inspector to verify truncation banner & disk offload!',
+            'Received $count items. Open Inspector to check the selected body limit.',
         bytesReceived: utf8.encode(bodyStr).length,
         durationMs: sw.elapsedMilliseconds,
       );

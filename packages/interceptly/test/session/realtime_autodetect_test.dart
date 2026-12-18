@@ -23,9 +23,8 @@ void main() {
       expect(session.isRealtimeActive, isFalse);
     });
 
-    test('isRealtimeActive is true when settings explicitly enable realtime',
-        () {
-      session.configure(const InterceptlySettings(enableRealtime: true));
+    test('isRealtimeActive is true when an adapter activates realtime', () {
+      session.markRealtimeActive();
       expect(session.isRealtimeActive, isTrue);
     });
 
